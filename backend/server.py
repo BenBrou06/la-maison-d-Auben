@@ -505,6 +505,21 @@ def price_diagnostic(lookup_key: str, price: float, currency: str):
     return ("prix Stripe actif non conforme : " + ", ".join(problems) + "." + hint) if problems else None
 
 
+def checkout_price(lookup_key: str, price: float, currency: str):
+    """Lecture seule : prix Stripe actif conforme au prix en base (le porteur de la référence s'il convient,
+    sinon un autre prix actif conforme du même produit). None si aucun prix conforme n'existe."""
+    amount = int(round(price * 100))
+    product = _stripe_product(lookup_key)
+    if not product:
+        return None
+    holder = (stripe.Price.list(lookup_keys=[lookup_key], active=True, limit=1).data or [None])[0]
+    if holder and _prod_id(holder) == product.id and _conforms(holder, amount, currency):
+        return holder
+    conforming = [pr for pr in stripe.Price.list(product=product.id, active=True, limit=100).auto_paging_iter()
+                  if _conforms(pr, amount, currency)]
+    return max(conforming, key=lambda pr: pr.created) if conforming else None
+
+
 def sync_stripe_price(lookup_key: str, name: str, price: float, currency: str = "eur"):
     """Écriture explicite (bouton, modification admin, paiement) : réutilise un prix conforme, n'en crée qu'à défaut,
     et ne désactive que l'ancien porteur non conforme de la référence."""
@@ -516,8 +531,11 @@ def sync_stripe_price(lookup_key: str, name: str, price: float, currency: str = 
         return
     reuse = next((pr for pr in stripe.Price.list(product=product.id, active=True, limit=100).auto_paging_iter()
                   if _conforms(pr, amount, currency)), None)
+    if not reuse:  # un ancien prix conforme archivé (ex. retour à un prix antérieur) est réactivé plutôt que recréé
+        reuse = next((pr for pr in stripe.Price.list(product=product.id, active=False, limit=100).auto_paging_iter()
+                      if _conforms(pr, amount, currency)), None)
     if reuse:
-        stripe.Price.modify(reuse.id, lookup_key=lookup_key, transfer_lookup_key=True)
+        stripe.Price.modify(reuse.id, lookup_key=lookup_key, transfer_lookup_key=True, **({} if reuse.active else {"active": True}))
         logger.info(f"Stripe : prix conforme réutilisé pour {lookup_key}")
     else:
         stripe.Price.create(product=product.id, unit_amount=amount, currency=currency,
@@ -544,10 +562,10 @@ async def ensure_stripe_catalog():
         logger.error(f"Stripe catalog check failed: {type(e).__name__}")
 
 
-def promo_coupon(price, discount_cents: int) -> str:
+def promo_coupon(price, discount_cents: int, lookup_key: str) -> str:
     """Coupon Stripe à montant fixe (calculé serveur), limité au produit ; le prix catalogue n'est jamais modifié."""
     product_id = _prod_id(price)
-    cid = f"auben_{price.lookup_key}_{price.currency}_{discount_cents}"
+    cid = f"auben_{lookup_key}_{price.currency}_{discount_cents}"
     try:
         c = stripe.Coupon.retrieve(cid, expand=["applies_to"])
     except stripe.error.InvalidRequestError:
@@ -582,16 +600,19 @@ async def create_checkout(request: Request, req: CheckoutInput):
     }
     expected = int(round(product["price"] * 100))
     currency = product.get("currency") or "eur"
-    if price_diagnostic(req.lookup_key, product["price"], currency):
-        # Le prix Stripe doit toujours être celui affiché sur le site (prix en base).
+    # Le prix en base est la référence : on facture un prix Stripe actif conforme, sans dépendre de la
+    # référence Stripe (qu'un programme extérieur peut réattribuer) ; création seulement si aucun n'existe.
+    price = checkout_price(req.lookup_key, product["price"], currency)
+    if price and price.lookup_key != req.lookup_key:
+        logger.warning(f"Checkout {req.lookup_key} : référence Stripe portée par un prix non conforme ; prix conforme existant utilisé, aucune écriture Stripe")
+    if not price:
         sync_stripe_price(req.lookup_key, product["name"], product["price"], currency)
-    prices = stripe.Price.list(lookup_keys=[req.lookup_key], active=True, limit=1).data
-    if not prices or prices[0].unit_amount != expected:
+        price = checkout_price(req.lookup_key, product["price"], currency)
+    if not price or price.unit_amount != expected:
         raise HTTPException(503, "Paiement momentanément indisponible. Réessayez.")
-    price = prices[0]
     pricing = pricing_of(product)
     charged = int(round(pricing["final"] * 100))
-    discounts = [{"coupon": promo_coupon(price, pricing["discount_cents"])}] if pricing["active"] else None
+    discounts = [{"coupon": promo_coupon(price, pricing["discount_cents"], req.lookup_key)}] if pricing["active"] else None
     # SÉCURITÉ : ne jamais utiliser l'origin_url fourni par le client pour des URLs sensibles.
     base = PUBLIC_BASE_URL
     kwargs = dict(
@@ -1087,12 +1108,20 @@ async def delete_product_file(slug: str, admin=Depends(get_current_admin)):
 
 
 def _stripe_price_issue(key: str, price: float, currency: str):
+    """(problème bloquant, avertissement) : bloquant seulement si aucun prix Stripe conforme n'est utilisable."""
     try:
         issue = price_diagnostic(key, price, currency)
+        usable = checkout_price(key, price, currency) if issue else None
     except Exception as e:
         logger.error(f"Diagnostic Stripe impossible pour {key}: {type(e).__name__}")
-        return {"code": "stripe_unreachable", "message": "Vérification Stripe impossible pour le moment."}
-    return {"code": "stripe_price", "message": "Stripe : " + issue[0].upper() + issue[1:]} if issue else None
+        return {"code": "stripe_unreachable", "message": "Vérification Stripe impossible pour le moment."}, None
+    if not issue:
+        return None, None
+    if usable:
+        return None, (f"Paiements corrects : le prix Stripe conforme ({usable.unit_amount / 100:.2f} €) est utilisé. "
+                      f"La référence Stripe a toutefois été réattribuée hors du site ({issue}) "
+                      "« Synchroniser » la remet sur le prix conforme, sans rien créer.")
+    return {"code": "stripe_price", "message": "Stripe : " + issue[0].upper() + issue[1:]}, None
 
 
 async def _product_health(p: dict) -> dict:
@@ -1107,13 +1136,17 @@ async def _product_health(p: dict) -> dict:
     key = effective_lookup(p)
     if key and len(await lookup_owners(db, key)) > 1:
         issues.append({"code": "duplicate", "message": f"Référence Stripe « {key} » utilisée par plusieurs produits."})
+    reference_moved = False
     if not issues:
-        stripe_issue = _stripe_price_issue(key, p["price"], effective_currency(p))
+        stripe_issue, stripe_warning = _stripe_price_issue(key, p["price"], effective_currency(p))
         if stripe_issue:
             issues.append(stripe_issue)
+        if stripe_warning:
+            warnings.append(stripe_warning)
+            reference_moved = True
     return {"slug": p["slug"], "lookup_key": key, "status": p.get("status"),
-            "ready": not issues, "issues": issues, "warnings": warnings,
-            "can_sync": [i["code"] for i in issues] == ["stripe_price"]}
+            "ready": not issues, "issues": issues, "warnings": warnings, "stripe_reference_moved": reference_moved,
+            "can_sync": [i["code"] for i in issues] == ["stripe_price"] or reference_moved}
 
 
 @api.get("/admin/products/health")

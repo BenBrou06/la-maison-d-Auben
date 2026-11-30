@@ -237,3 +237,8 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - Log WARNING « Review honeypot triggered: path=public|invitation result=stored_pending_suspect | refused http=N » sans donnée personnelle.
 - Message de succès seulement si la réponse contient saved:true ; message d'erreur explicite sinon.
 - Tests : iteration_26 (46/46 backend, UI réelle ordinateur/mobile) + correctif Dépublier sans confirmation.
+
+## 2026-11-30 — Persistance prix Suivi sportif (Preview, non publié)
+- Constat (lecture seule) : Mongo Production = 5,99 € inchangé ; seed $setOnInsert, démarrage sans écriture Stripe. Événements Stripe LIVE : à chaque publication (16/11 09:29, 26/11 20:24 UTC) un programme extérieur au site (clés d'idempotence « <19 chiffres>_<6> », met à jour aussi les produits Stripe Car Cost / Budget Couple / Budget mensuel que le site ne modifie jamais) crée un prix 4,99 € qui prend la référence suivi_sportif ; le site le réparait ensuite (UUID). Le « retour à 4,99 € » est donc la référence Stripe, pas le prix en base.
+- Correctif : checkout_price() (lecture seule) facture le prix Stripe actif conforme au prix en base même si la référence a été réattribuée ; création seulement si aucun prix conforme ; santé admin = avertissement « Paiements corrects… » (non bloquant) + Synchroniser ; sync réactive un ancien prix conforme archivé au lieu d'en créer ; promo_coupon prend la référence en paramètre.
+- Tests : 41 passed ; scénario réel tests/manual_price_persistence.py (Stripe TEST) OK.

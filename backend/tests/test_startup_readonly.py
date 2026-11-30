@@ -31,8 +31,8 @@ def product(slug, price):
             "status": "available", "download_storage_path": "x/" + slug + ".xlsx", "download_filename": slug + ".xlsx"}
 
 
-def price(pid, key, amount, prod, cur="eur", tax="inclusive"):
-    return NS(id=pid, lookup_key=key, unit_amount=amount, currency=cur, tax_behavior=tax, product=prod, active=True)
+def price(pid, key, amount, prod, cur="eur", tax="inclusive", created=0):
+    return NS(id=pid, lookup_key=key, unit_amount=amount, currency=cur, tax_behavior=tax, product=prod, active=True, created=created)
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def stripe_state(monkeypatch):
                      price("p_autre", "autre_produit", 599, "prod_ok_produit")]}
 
     def plist(lookup_keys=None, product=None, active=True, **k):
-        data = [p for p in st["prices"] if p.active and (lookup_keys is None or p.lookup_key in lookup_keys)
+        data = [p for p in st["prices"] if p.active == active and (lookup_keys is None or p.lookup_key in lookup_keys)
                 and (product is None or p.product == product)]
         return NS(data=data[:1] if lookup_keys else data, auto_paging_iter=lambda: iter(data))
 
@@ -104,9 +104,31 @@ def test_startup_never_writes_and_reports(stripe_state, monkeypatch, caplog, env
 
 
 def test_admin_and_startup_share_diagnostic(stripe_state):
-    assert server._stripe_price_issue("ok_produit", 5.99, "eur") is None
-    msg = server._stripe_price_issue("ecart_prix", 5.99, "eur")["message"]
-    assert msg.startswith("Stripe : Prix Stripe actif non conforme") and "4.99" in msg
+    assert server._stripe_price_issue("ok_produit", 5.99, "eur") == (None, None)
+    issue, warning = server._stripe_price_issue("ecart_prix", 5.99, "eur")
+    assert issue["message"].startswith("Stripe : Prix Stripe actif non conforme") and "4.99" in issue["message"] and warning is None
+
+
+def _external_writer_scenario(st):
+    # Situation observée en LIVE à chaque publication : un programme extérieur crée un prix 4,99 qui prend la
+    # référence ; le prix 5,99 conforme reste actif sans référence. Le prix en base (5,99) est la référence.
+    st["prices"].append(price("p_599", None, 599, "prod_suivi_sportif", created=100))
+    st["prices"].append(price("p_ext_499", "suivi_sportif", 499, "prod_suivi_sportif", created=200))
+
+
+def test_checkout_uses_conforming_price_without_writing(stripe_state):
+    _external_writer_scenario(stripe_state)
+    pr = server.checkout_price("suivi_sportif", 5.99, "eur")
+    assert pr.id == "p_599" and pr.unit_amount == 599 and WRITES == []
+    assert server.checkout_price("suivi_sportif", 4.99, "eur").id == "p_ext_499"  # TEST/Preview : sa propre base fait foi
+    assert server.checkout_price("suivi_sportif", 6.49, "eur") is None
+
+
+def test_health_warns_but_stays_sellable_when_reference_moved(stripe_state):
+    _external_writer_scenario(stripe_state)
+    issue, warning = server._stripe_price_issue("suivi_sportif", 5.99, "eur")
+    assert issue is None and "Paiements corrects" in warning and "5.99" in warning and "4.99" in warning
+    assert WRITES == []
 
 
 def test_sync_reuses_existing_conforming_price(stripe_state):
@@ -128,3 +150,11 @@ def test_sync_creates_only_when_no_conforming_price(stripe_state):
     server.sync_stripe_price("ecart_prix", "Ecart", 5.99, "eur")
     assert [w[0] for w in WRITES] == ["Price.create", "Price.modify"] and WRITES[1][1] == "p_ecart"
     assert len([p for p in stripe_state["prices"] if p.active and p.product == "prod_ecart_prix"]) == 1
+
+
+def test_sync_reactivates_archived_conforming_price(stripe_state):
+    old = price("p_old_599", None, 599, "prod_ecart_prix"); old.active = False
+    stripe_state["prices"].append(old)
+    server.sync_stripe_price("ecart_prix", "Ecart", 5.99, "eur")
+    assert ("Price.create", 599) not in [w[:2] for w in WRITES]
+    assert WRITES[0] == ("Price.modify", "p_old_599", {"lookup_key": "ecart_prix", "transfer_lookup_key": True, "active": True})

@@ -13,9 +13,11 @@ from cors_config import cors_origins
 from pydantic import BaseModel, EmailStr, Field, StrictBool, field_validator
 from pymongo.errors import DuplicateKeyError
 from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+import jwt as pyjwt
 
 from database import db
-from auth import hash_password, verify_password, create_access_token, get_current_admin
+from auth import hash_password, verify_password, create_access_token, get_current_admin, get_jwt_secret, JWT_ALGORITHM
 from newsletter_admin import (router as newsletter_router, mark_interrupted_campaigns, has_valid_consent,
                               require_delete_confirmation, DeleteConfirm)
 from order_guard import order_deletion_blockers
@@ -23,11 +25,12 @@ from product_rules import (DEFAULT_CURRENCY, commercial_issues, derive_lookup, e
                            effective_lookup, lookup_owners, valid_lookup)
 from content_admin import router as content_router, ordered_articles
 from stripe_keys import select_stripe_keys, preflight_new_live, LIVE_ACCOUNT_ID
-from contact_admin import (router as contact_router, new_job as contact_job, schedule as schedule_contact,
+from contact_admin import (router as contact_router, new_job as contact_job, schedule as schedule_contact, skipped_job,
                            start_worker as start_contact_worker, NOTICE_VERSION as CONTACT_NOTICE_VERSION)
 from download_renewal import router as renewal_router, admin_view as download_admin_view
 from reviews import router as reviews_router, purge as purge_reviews, backfill_status as backfill_review_status, \
-    create_invite as create_review_invite
+    create_invite as create_review_invite, _rate as review_rate
+from request_guard import RequestGuard
 from merch import router as merch_router, pricing_of, reassurance_for, promo_status
 from storage import put_object, get_object, delete_object, init_storage, APP_NAME, MIME_TYPES
 from emailer import send_email, order_confirmation_html, owner_sale_notification_html
@@ -78,6 +81,8 @@ if STRIPE_MODE == "live" and not PUBLIC_BASE_URL.startswith("https://"):
     raise RuntimeError("CONFIG ERROR: PUBLIC_BASE_URL (https) est requise en production.")
 
 stripe.api_key = STRIPE_SECRET_KEY
+# Délai réseau borné (connexion 10 s, réponse 20 s) : un Stripe lent ne bloque pas indéfiniment une requête.
+stripe.default_http_client = stripe.RequestsClient(timeout=(10, 20))
 if _STRIPE["environment"] == "production" and _STRIPE["source"] == "NEW_STRIPE_*":
     try:
         _acct = stripe.Account.retrieve().id
@@ -188,6 +193,7 @@ class ContactInput(BaseModel):
     email: EmailStr = Field(max_length=254)
     subject: str = Field("", max_length=200)
     message: str = Field(min_length=1, max_length=5000)
+    zx_ctrl: str = Field("", max_length=500)  # piège anti-robot (invisible pour les visiteurs)
 
     @field_validator("name", "message")
     @classmethod
@@ -389,13 +395,35 @@ async def unsubscribe_newsletter(request: Request, inp: UnsubscribeInput):
     return {"status": "ok", "message": "Vous êtes désinscrit·e de la newsletter."}
 
 
+CONTACT_LIMIT_DETAIL = "Trop de messages envoyés. Merci de réessayer plus tard."
+CONTACT_TO_DETAIL = ("Plusieurs messages ont déjà été envoyés avec cette adresse aujourd'hui. "
+                     "Nous vous répondrons dès que possible ; merci de réessayer demain si nécessaire.")
+
+
 @api.post("/contact")
 async def contact(request: Request, inp: ContactInput):
-    check_rate(request, "contact", 5)
-    m = {"id": str(uuid.uuid4()), "name": inp.name, "email": inp.email.lower(),
+    email = inp.email.lower()
+    # Limites persistantes (base, partagées entre processus) : par appareil puis par adresse destinataire,
+    # indépendantes du contenu du message.
+    await review_rate(request, "contact", 5, 600, detail=CONTACT_LIMIT_DETAIL)
+    await review_rate(request, "contact-day", 20, 86400, detail=CONTACT_LIMIT_DETAIL)
+    await review_rate(request, "contact-to", 5, 86400, subject=email, detail=CONTACT_TO_DETAIL)
+    suspect = bool(inp.zx_ctrl.strip())
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    recently_confirmed = await db.contact_messages.find_one(
+        {"email": email, "created_at": {"$gt": since},
+         "confirmation.status": {"$in": ["pending", "sending", "sent", "uncertain"]}}, {"_id": 1})
+    if suspect:
+        confirmation = skipped_job("suspect")
+        logger.warning("Contact : piège anti-robot déclenché, message conservé, accusé de réception non envoyé")
+    elif recently_confirmed:
+        confirmation = skipped_job("recent")  # un seul accusé de réception par adresse et par 24 h
+    else:
+        confirmation = contact_job()
+    m = {"id": str(uuid.uuid4()), "name": inp.name, "email": email,
          "subject": inp.subject.strip(), "message": inp.message, "created_at": now_iso(), "status": "new",
-         "notice_version": CONTACT_NOTICE_VERSION, "replies": [],
-         "owner_notification": contact_job(), "confirmation": contact_job()}
+         "notice_version": CONTACT_NOTICE_VERSION, "replies": [], "suspect": suspect,
+         "owner_notification": contact_job(), "confirmation": confirmation}
     await db.contact_messages.insert_one(m)
     schedule_contact(m["id"])
     return {"status": "ok", "message": "Message envoyé. Nous vous répondrons rapidement."}
@@ -411,8 +439,12 @@ async def media(path: str, request: Request):
         raise HTTPException(404, "Fichier introuvable")
     ct = record.get("content_type") or ""
     if ct.startswith("video/"):
-        return _video_response(path, ct, request.headers.get("range"))
-    data, ct2 = get_object(path)
+        return await run_in_threadpool(_video_response, path, ct, request.headers.get("range"))
+    try:
+        data, ct2 = await run_in_threadpool(get_object, path)
+    except Exception as e:
+        logger.error(f"Media read failed: {type(e).__name__}")
+        raise HTTPException(503, "Image momentanément indisponible.")
     return Response(content=data, media_type=ct or ct2)
 
 
@@ -602,17 +634,22 @@ async def create_checkout(request: Request, req: CheckoutInput):
     currency = product.get("currency") or "eur"
     # Le prix en base est la référence : on facture un prix Stripe actif conforme, sans dépendre de la
     # référence Stripe (qu'un programme extérieur peut réattribuer) ; création seulement si aucun n'existe.
-    price = checkout_price(req.lookup_key, product["price"], currency)
+    try:
+        price = await run_in_threadpool(checkout_price, req.lookup_key, product["price"], currency)
+    except stripe.error.StripeError as e:
+        logger.error(f"Checkout {req.lookup_key} : Stripe injoignable ({type(e).__name__})")
+        raise HTTPException(503, "Paiement momentanément indisponible. Réessayez.")
     if price and price.lookup_key != req.lookup_key:
         logger.warning(f"Checkout {req.lookup_key} : référence Stripe portée par un prix non conforme ; prix conforme existant utilisé, aucune écriture Stripe")
     if not price:
-        sync_stripe_price(req.lookup_key, product["name"], product["price"], currency)
-        price = checkout_price(req.lookup_key, product["price"], currency)
+        await run_in_threadpool(sync_stripe_price, req.lookup_key, product["name"], product["price"], currency)
+        price = await run_in_threadpool(checkout_price, req.lookup_key, product["price"], currency)
     if not price or price.unit_amount != expected:
         raise HTTPException(503, "Paiement momentanément indisponible. Réessayez.")
     pricing = pricing_of(product)
     charged = int(round(pricing["final"] * 100))
-    discounts = [{"coupon": promo_coupon(price, pricing["discount_cents"], req.lookup_key)}] if pricing["active"] else None
+    discounts = ([{"coupon": await run_in_threadpool(promo_coupon, price, pricing["discount_cents"], req.lookup_key)}]
+                 if pricing["active"] else None)
     # SÉCURITÉ : ne jamais utiliser l'origin_url fourni par le client pour des URLs sensibles.
     base = PUBLIC_BASE_URL
     kwargs = dict(
@@ -628,21 +665,24 @@ async def create_checkout(request: Request, req: CheckoutInput):
     if discounts:
         kwargs["discounts"] = discounts
     try:
-        session = stripe.checkout.Session.create(**kwargs, managed_payments={"enabled": True})
+        session = await run_in_threadpool(lambda: stripe.checkout.Session.create(**kwargs, managed_payments={"enabled": True}))
     except stripe.error.InvalidRequestError as e:
         msg = (e.user_message or "").lower()
         if "managed payments" in msg or "ineligible" in msg:
-            session = stripe.checkout.Session.create(
+            session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
                 **kwargs, automatic_tax={"enabled": True}, billing_address_collection="required",
-            )
+            ))
         else:
             logger.error(f"Checkout Stripe error for {req.lookup_key}: {type(e).__name__} code={e.code} msg={e.user_message}")
             raise HTTPException(502, "Paiement momentanément indisponible. Réessayez.")
+    except stripe.error.StripeError as e:
+        logger.error(f"Checkout {req.lookup_key} : Stripe injoignable ({type(e).__name__})")
+        raise HTTPException(503, "Paiement momentanément indisponible. Réessayez.")
     # Le montant facturé par Stripe doit être exactement celui affiché (prix ou prix promotionnel serveur).
     if session.amount_total != charged:
         logger.error(f"Checkout {req.lookup_key} : montant Stripe {session.amount_total} ≠ affiché {charged}, session expirée")
         try:
-            stripe.checkout.Session.expire(session.id)
+            await run_in_threadpool(stripe.checkout.Session.expire, session.id)
         except stripe.error.StripeError:
             pass
         raise HTTPException(503, "Paiement momentanément indisponible. Réessayez.")
@@ -745,7 +785,7 @@ async def fulfill_order(session_id: str):
         await _send_owner_email(existing)
         return await db.orders.find_one({"session_id": session_id}, {"_id": 0})
     try:
-        s = stripe.checkout.Session.retrieve(session_id)
+        s = await run_in_threadpool(stripe.checkout.Session.retrieve, session_id)
     except stripe.error.StripeError:
         return None
     # SOURCE DE VÉRITÉ SERVEUR : livraison conditionnée au paiement RÉELLEMENT encaissé.
@@ -800,14 +840,36 @@ async def fulfill_order(session_id: str):
     return await db.orders.find_one({"session_id": session_id}, {"_id": 0})
 
 
-@api.get("/payments/status/{session_id}")
-async def payment_status(session_id: str):
-    record = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+_SESSION_ID = re.compile(r"cs_(?:test|live)_[A-Za-z0-9]{10,200}")
+_stripe_checked = {}  # session_id -> horodatage de la dernière lecture Stripe (anti-rafale)
+
+
+async def _known_transaction(request: Request, session_id: str, bucket: str, limit: int) -> dict:
+    """Garde commune : limite par appareil, format, puis transaction créée par CE site — avant tout appel Stripe."""
+    check_rate(request, bucket, limit)
+    record = (await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+              if _SESSION_ID.fullmatch(session_id) else None)
     if not record:
         raise HTTPException(404, "Transaction introuvable")
-    if record.get("payment_status") != "paid":
+    return record
+
+
+def _stripe_check_allowed(session_id: str, every: float = 1.5) -> bool:
+    now = _time.time()
+    if now - _stripe_checked.get(session_id, 0) < every:
+        return False
+    if len(_stripe_checked) > 5000:
+        _stripe_checked.clear()
+    _stripe_checked[session_id] = now
+    return True
+
+
+@api.get("/payments/status/{session_id}")
+async def payment_status(session_id: str, request: Request):
+    record = await _known_transaction(request, session_id, "payment-status", 60)
+    if record.get("payment_status") != "paid" and record.get("status") != "failed" and _stripe_check_allowed(session_id):
         try:
-            s = stripe.checkout.Session.retrieve(session_id)
+            s = await run_in_threadpool(stripe.checkout.Session.retrieve, session_id)
             if s.payment_status == "paid":
                 await fulfill_order(session_id)
                 record = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
@@ -818,7 +880,8 @@ async def payment_status(session_id: str):
 
 
 @api.get("/orders/by-session/{session_id}")
-async def order_by_session(session_id: str):
+async def order_by_session(session_id: str, request: Request):
+    await _known_transaction(request, session_id, "order-session", 30)
     order = await fulfill_order(session_id)
     if not order:
         raise HTTPException(404, "Commande introuvable ou paiement non confirmé")
@@ -882,7 +945,7 @@ async def download(token: str):
     if claim.modified_count == 0:
         raise HTTPException(429, "Nombre de téléchargements dépassé. Contactez-nous.")
     try:
-        data, ct = get_object(product["download_storage_path"])
+        data, ct = await run_in_threadpool(get_object, product["download_storage_path"])
     except Exception:
         # En cas d'échec de lecture, rembourser le crédit consommé.
         await db.orders.update_one({"download_token": token}, {"$inc": {"download_count": -1}})
@@ -1034,7 +1097,7 @@ async def update_product(slug: str, inp: ProductUpdateInput, admin=Depends(get_c
             name = data.get("name") or existing.get("name")
             currency = effective_currency(merged, warn=True)
             try:
-                sync_stripe_price(lookup, name, data["price"], currency)
+                await run_in_threadpool(sync_stripe_price, lookup, name, data["price"], currency)
                 stripe_synced = True
             except Exception as e:
                 logger.error(f"Stripe price sync failed for {slug}: {e}")
@@ -1072,7 +1135,7 @@ async def upload_product_file(slug: str, file: UploadFile = File(...), admin=Dep
         ct = MIME_TYPES.get(ext, "application/octet-stream")
     filename = sanitize_filename(file.filename, f"{slug}.{ext}")
     path = f"{APP_NAME}/files/{slug}/{uuid.uuid4()}.{ext}"
-    put_object(path, data, ct)
+    await run_in_threadpool(put_object, path, data, ct)
     await db.products.update_one({"slug": slug}, {"$set": {
         "download_storage_path": path, "download_filename": filename,
         "download_is_placeholder": False, "status": "available",
@@ -1082,7 +1145,7 @@ async def upload_product_file(slug: str, file: UploadFile = File(...), admin=Dep
     prod = await db.products.find_one({"slug": slug}, {"_id": 0})
     if prod and not commercial_issues(prod) and len(await lookup_owners(db, lookup_of(prod))) == 1:
         try:
-            sync_stripe_price(lookup_of(prod), prod["name"], prod["price"], effective_currency(prod, warn=True))
+            await run_in_threadpool(sync_stripe_price, lookup_of(prod), prod["name"], prod["price"], effective_currency(prod, warn=True))
         except Exception as e:
             logger.error(f"Stripe price sync after upload failed for {slug}: {e}")
     return {"status": "ok", "filename": filename}
@@ -1096,7 +1159,7 @@ async def delete_product_file(slug: str, admin=Depends(get_current_admin)):
     path = product.get("download_storage_path")
     if path:
         try:
-            delete_object(path)
+            await run_in_threadpool(delete_object, path)
         except Exception as e:
             logger.error(f"Storage delete failed for {slug}: {e}")
     # Sans fichier réel, le produit repasse automatiquement en « bientôt disponible ».
@@ -1138,7 +1201,7 @@ async def _product_health(p: dict) -> dict:
         issues.append({"code": "duplicate", "message": f"Référence Stripe « {key} » utilisée par plusieurs produits."})
     reference_moved = False
     if not issues:
-        stripe_issue, stripe_warning = _stripe_price_issue(key, p["price"], effective_currency(p))
+        stripe_issue, stripe_warning = await run_in_threadpool(_stripe_price_issue, key, p["price"], effective_currency(p))
         if stripe_issue:
             issues.append(stripe_issue)
         if stripe_warning:
@@ -1163,11 +1226,16 @@ async def products_stripe_sync(slug: str, admin=Depends(get_current_admin)):
     if not health["can_sync"]:
         raise HTTPException(400, "Synchronisation impossible : " + " ".join(i["message"] for i in health["issues"]) if health["issues"] else "Rien à synchroniser.")
     try:
-        sync_stripe_price(health["lookup_key"], p["name"], p["price"], effective_currency(p, warn=True))
+        await run_in_threadpool(sync_stripe_price, health["lookup_key"], p["name"], p["price"], effective_currency(p, warn=True))
     except Exception as e:
         logger.error(f"Stripe sync manuelle échouée pour {slug}: {type(e).__name__}")
         raise HTTPException(502, "La synchronisation Stripe a échoué. Réessayez.")
     return await _product_health(p)
+
+
+def _looks_like_image(head: bytes) -> bool:
+    return (head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
+            or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"))
 
 
 @api.post("/admin/upload/image")
@@ -1180,9 +1248,11 @@ async def upload_image(file: UploadFile = File(...), admin=Depends(get_current_a
         raise HTTPException(400, "Fichier vide.")
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(400, "Image trop volumineuse (max 8 Mo).")
+    if not _looks_like_image(data[:16]):
+        raise HTTPException(400, "Ce fichier n'est pas une image PNG, JPEG, WebP ou GIF lisible.")
     ct = file.content_type if file.content_type in ALLOWED_IMAGE_MIME else MIME_TYPES.get(ext, "image/png")
     path = f"{APP_NAME}/images/{uuid.uuid4()}.{ext}"
-    put_object(path, data, ct)
+    await run_in_threadpool(put_object, path, data, ct)
     await db.media.insert_one({
         "id": str(uuid.uuid4()), "storage_path": path,
         "original_filename": sanitize_filename(file.filename, f"image.{ext}"),
@@ -1333,6 +1403,7 @@ api.include_router(renewal_router)
 app.include_router(api)
 app.include_router(merch_router)
 app.include_router(reviews_router)
+app.add_middleware(RequestGuard, get_secret=get_jwt_secret, algorithm=JWT_ALGORITHM)
 
 
 @app.middleware("http")

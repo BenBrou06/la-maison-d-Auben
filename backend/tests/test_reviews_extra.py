@@ -1,3 +1,6 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _creds import admin_creds  # noqa: E402
 # Extra edge cases for testimonials v2: reports, verified-purchase lock, text_hash on edit, stable invite token, validation
 import os
 import sys
@@ -40,7 +43,7 @@ def payload(**kw):
 
 @pytest.fixture(scope="module")
 def admin():
-    r = requests.post(f"{API}/admin/login", json={"email": "admin@lamaisondauben.fr", "password": "[MOT DE PASSE RETIRÉ]"}, timeout=20)
+    r = requests.post(f"{API}/admin/login", json=admin_creds(), timeout=20)
     if r.status_code != 200:
         pytest.skip("login failed")
     s = requests.Session()

@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 import jwt as pyjwt
 
 from database import db
-from auth import hash_password, verify_password, create_access_token, get_current_admin, get_jwt_secret, JWT_ALGORITHM
+from auth import hash_password, verify_password, create_access_token, get_current_admin, is_active_admin, get_jwt_secret, JWT_ALGORITHM
 from newsletter_admin import (router as newsletter_router, mark_interrupted_campaigns, has_valid_consent,
                               require_delete_confirmation, DeleteConfirm)
 from order_guard import order_deletion_blockers
@@ -978,7 +978,7 @@ async def download_info(token: str):
 async def admin_login(request: Request, inp: LoginInput):
     check_rate(request, "admin_login", 5)
     user = await db.users.find_one({"email": inp.email.lower()})
-    if not user or not verify_password(inp.password, user.get("password_hash", "")):
+    if not user or not verify_password(inp.password, user.get("password_hash", "")) or not is_active_admin(user):
         raise HTTPException(401, "Identifiants incorrects")
     if user.get("role") != "admin":
         raise HTTPException(403, "Accès refusé")
@@ -1309,7 +1309,11 @@ async def seed():
             "role": "admin", "created_at": now_iso(),
         })
     elif not verify_password(admin_pw, existing.get("password_hash", "")):
-        await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_pw)}})
+        # Rotation via le secret ADMIN_PASSWORD : nouveau mot de passe + fermeture de toutes les sessions existantes.
+        await db.users.update_one({"email": admin_email}, {"$set": {
+            "password_hash": hash_password(admin_pw), "sessions_valid_after": int(datetime.now(timezone.utc).timestamp()),
+            "password_changed_at": now_iso()}})
+        logger.warning("Admin : mot de passe changé via ADMIN_PASSWORD, sessions précédentes invalidées")
     # Products (available) — insert once, ne jamais écraser les éditions admin
     for p in seed_data.PRODUCTS:
         await db.products.update_one({"slug": p["slug"]}, {"$setOnInsert": {**p, "created_at": now_iso()}}, upsert=True)

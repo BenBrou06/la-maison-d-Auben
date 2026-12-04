@@ -8,6 +8,7 @@ from types import SimpleNamespace as NS
 
 TEST_DB = f"auben_security_tests_{uuid.uuid4().hex[:8]}"
 os.environ["DB_NAME"] = TEST_DB
+os.environ["ADMIN_EMAIL"] = "sec@example.com"  # compte admin actif des tests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import httpx  # noqa: E402
@@ -334,3 +335,44 @@ def test_video_upload_flow_and_cleanup(lp, admin_headers, monkeypatch):
     run(lp, db.video_uploads.update_one({"id": ids[0]}, {"$set": {"busy": True}}))
     r = run(lp, call("PUT", f"/api/admin/upload/video/{ids[0]}/chunk?index=0", headers=admin_headers, content=data))
     assert r.status_code == 409  # morceau déjà en cours d'écriture : pas de double écriture
+
+
+# ---------------------------------------------------------------- Rotation du mot de passe admin
+def test_password_rotation_invalidates_sessions(lp, monkeypatch):
+    import jwt as _jwt
+    from auth import hash_password
+    monkeypatch.setenv("ADMIN_EMAIL", "rotation@example.com")
+    monkeypatch.setenv("ADMIN_PASSWORD", "Nouveau-mot-de-passe-de-test-" + uuid.uuid4().hex)
+    uid = str(uuid.uuid4())
+    run(lp, db.users.insert_one({"id": uid, "email": "rotation@example.com", "role": "admin",
+                                 "password_hash": hash_password("ancien-mot-de-passe")}))
+    old = _jwt.encode({"sub": uid, "email": "rotation@example.com", "type": "access",
+                       "exp": int(__import__("time").time()) + 3600}, os.environ["JWT_SECRET"], algorithm="HS256")  # sans iat
+    assert run(lp, call("GET", "/api/admin/me", headers={"Authorization": "Bearer " + old})).status_code == 200
+    run(lp, server.seed())
+    u = run(lp, db.users.find_one({"id": uid}))
+    assert u["sessions_valid_after"] and u["password_changed_at"]
+    assert run(lp, call("GET", "/api/admin/me", headers={"Authorization": "Bearer " + old})).status_code == 401
+    server._rl_store.clear()
+    bad = run(lp, call("POST", "/api/admin/login", json={"email": "rotation@example.com", "password": "ancien-mot-de-passe"}))
+    assert bad.status_code == 401
+    ok = run(lp, call("POST", "/api/admin/login", json={"email": "rotation@example.com", "password": os.environ["ADMIN_PASSWORD"]}))
+    assert ok.status_code == 200
+    tok = ok.json()["access_token"]
+    assert run(lp, call("GET", "/api/admin/me", headers={"Authorization": "Bearer " + tok})).status_code == 200
+    run(lp, server.seed())  # redémarrage sans changement : la session reste valide
+    assert run(lp, call("GET", "/api/admin/me", headers={"Authorization": "Bearer " + tok})).status_code == 200
+
+
+def test_other_admin_accounts_are_blocked(lp, admin_headers):
+    from auth import hash_password
+    uid = str(uuid.uuid4())
+    run(lp, db.users.insert_one({"id": uid, "email": "ancien-admin@example.com", "role": "admin",
+                                 "password_hash": hash_password("mot-de-passe-connu")}))
+    server._rl_store.clear()
+    r = run(lp, call("POST", "/api/admin/login", json={"email": "ancien-admin@example.com", "password": "mot-de-passe-connu"}))
+    assert r.status_code == 401 and r.json()["detail"] == "Identifiants incorrects"  # même réponse qu'un mauvais mot de passe
+    token = create_access_token(uid, "ancien-admin@example.com")  # session déjà ouverte
+    assert run(lp, call("GET", "/api/admin/me", headers={"Authorization": "Bearer " + token})).status_code == 401
+    assert run(lp, call("GET", "/api/admin/me", headers=admin_headers)).status_code == 200  # compte ADMIN_EMAIL actif
+    assert run(lp, db.users.count_documents({"id": uid})) == 1  # rien n'est supprimé

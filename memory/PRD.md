@@ -247,3 +247,10 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - P1-01 contact : accusé de réception sans aucun texte visiteur ; 1 accusé / adresse / 24 h (skipped_job "recent") ; piège zx_ctrl (message conservé, suspect, pas d'accusé) ; limites persistantes db.rate_hits (5/10 min + 20/jour par appareil, 5/jour par destinataire) via reviews._rate(subject=) ; filtre e-mail : URL en texte brut (https obligatoire, pas de raccourcisseur/IP/identifiants).
 - P1-02 : _known_transaction (format cs_ + transaction en base avant Stripe, rate limit) sur /payments/status et /orders/by-session ; anti-rafale Stripe 1,5 s/session ; run_in_threadpool pour Stripe/stockage (checkout, fulfill, media, vidéo, download, uploads, admin, renouvellement) ; Stripe timeout (10,20) ; request_guard.py (ASGI, avant lecture du corps : JWT admin requis pour écritures /api/admin/*, limites Content-Length, 411 si chunked) ; contrôle signature image ; vidéo : max 3 envois en cours + verrou par morceau ; FastAPI 0.165.1 / Starlette 1.10.0 (pip-audit propre).
 - Tests : tests/test_security_p1.py (base jetable, mocks) 16 passed ; + merch_pricing + startup_readonly = 28 passed. Suites API écrivant en base Preview non exécutées (consigne).
+
+## 2026-12-04 — Validation finale P1 (Preview, non publié)
+- GitHub main = 0a07434 (merge PR #24 de 46c7ac0) ; arbre identique à 46c7ac0 → seuls écarts = correctifs P1. requirements.txt rétabli dans l'ordre de main (4 lignes changées).
+- tests/test_validation_e2e.py (base jetable, Stripe TEST + paiement simulé) 10 passed ; test_security_p1 16 ; merch_pricing+startup_readonly 12 → 38 passed.
+- pip-audit : FastAPI/Starlette propres ; restent pymongo 4.6.3 (5 avis, correctif 4.18.3, fonctions non utilisées), litellm/python-jose/ecdsa (non importés par l'app).
+- ALERTE : le mot de passe admin de test est en clair dans le dépôt GitHub PUBLIC (tests/*.py, test_reports) et ADMIN_PASSWORD Production est IDENTIQUE (deployer). 2 comptes admin en Production (a***@lamaisondauben.fr, l***@gmail.com). Rotation à faire par le propriétaire.
+- Production : 2 répliques × 1 worker → limites mémoire ×2, remises à zéro au redémarrage.

@@ -18,7 +18,7 @@
   ],
   "updated_files": [],
   "success_rate": {"backend": "n/a (no pytest run; 2 ad-hoc security checks pass)", "frontend": "100% (14/14 scenarios)"},
-  "test_credentials": "admin@lamaisondauben.fr / Auben2026! (/admin/login) — works. No real Stripe payment performed; only redirect to checkout.stripe.com with cs_test_ session verified for budget-mensuel.",
+  "test_credentials": "admin@lamaisondauben.fr / [MOT DE PASSE RETIRÉ] (/admin/login) — works. No real Stripe payment performed; only redirect to checkout.stripe.com with cs_test_ session verified for budget-mensuel.",
   "seed_data_creation": "During testing, budget-couple content was mutated multiple times (name/description/SEO/feature/FAQ/gallery). Final restore via direct PUT /api/admin/products/budget-couple (authenticated) brought budget-couple back to the seed state: name='Budget Couple', price=null, 6 features (originals), 3 FAQ items (originals verbatim from seed_data.py), 3 placeholder gallery slots (captions: Dépenses communes / Répartition / Projets, placeholder:true). budget-mensuel untouched.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

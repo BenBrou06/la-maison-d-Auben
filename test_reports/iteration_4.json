@@ -27,7 +27,7 @@
     "/app/backend/tests/test_lamaisondauben.py"
   ],
   "success_rate": {"backend": "100% (31/31 pytest); full chain + idempotency + both download-security guards verified", "frontend": "n/a (backend-only run)"},
-  "test_credentials": "admin@lamaisondauben.fr / Auben2026! ; Stripe TEST card 4242 4242 4242 4242, future expiry, CVC 123, country France.",
+  "test_credentials": "admin@lamaisondauben.fr / [MOT DE PASSE RETIRÉ] ; Stripe TEST card 4242 4242 4242 4242, future expiry, CVC 123, country France.",
   "seed_data_creation": "No new Stripe purchases performed this iteration; reused iter_3 seeded paid orders (5 total, session_ids include cs_test_a1zOFPkGEhQx... and cs_test_a1nfwCdio9L3...). TEST_ prefixed newsletter/contact rows created by pytest.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

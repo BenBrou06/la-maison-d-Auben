@@ -1,3 +1,6 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _creds import admin_creds  # noqa: E402
 # UI test fixtures for reviews (setup/teardown by id). Usage: python ui_setup_reviews.py setup|teardown
 import os, sys, json, asyncio, uuid, requests
 sys.path.insert(0, "/app/backend")
@@ -11,7 +14,7 @@ STATE = "/tmp/ui_reviews_state.json"
 
 if sys.argv[1] == "setup":
     s = requests.Session()
-    s.headers["Authorization"] = "Bearer " + requests.post(f"{API}/admin/login", json={"email": "admin@lamaisondauben.fr", "password": "Auben2026!"}).json()["access_token"]
+    s.headers["Authorization"] = "Bearer " + requests.post(f"{API}/admin/login", json=admin_creds()).json()["access_token"]
     t = s.post(f"{API}/admin/testimonials", json={"name": "TEST_UIReview", "text": "TEST_ avis UI pour signalement", "kind": "brand", "product_slug": "",
                                                   "email": "test_ui_rev@example.com", "authentic": False, "source_note": "", "rating": 5, "experience_month": "2026-08"}).json()
     s.put(f"{API}/admin/testimonials/{t['id']}/status", json={"status": "approved"})

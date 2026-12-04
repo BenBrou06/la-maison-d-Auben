@@ -29,7 +29,7 @@
     "/app/backend/tests/test_lamaisondauben.py"
   ],
   "success_rate": {"backend": "100% (29/29 pytest); tax-inclusive + idempotency + owner-notified verified live", "frontend": "n/a (backend-only run)"},
-  "test_credentials": "admin@lamaisondauben.fr / Auben2026! ; Stripe test card 4242 4242 4242 4242, 12/34, CVC 123, country France.",
+  "test_credentials": "admin@lamaisondauben.fr / [MOT DE PASSE RETIRÉ] ; Stripe test card 4242 4242 4242 4242, 12/34, CVC 123, country France.",
   "seed_data_creation": "Two real paid Stripe TEST orders for Budget mensuel created during this run: session_ids cs_test_a1nfwCdio9L3L6vxfidW49VtnZBvbGF3XYM9wOwoSSAlsso4nF8B6JFv1o (order 78b4e1a5-34d1-4836-a74d-a460a080e315, email buyer.auben+testreal@gmail.com) and cs_test_a1zOFPkGEhQxwPQIOMqalxub94UpZPTCCfBxwsTn21vj48eaFj5TfqBl7X (order 929382dd-89f9-4315-9407-37efaf0e20a6, email aubenbuyer2026@gmail.com). Both amount=7.99 EUR, status=paid, owner_notified=true, email_sent=false (Emergent 422). Plus TEST_ prefixed newsletter/contact rows from pytest.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

@@ -26,13 +26,20 @@ def get_jwt_secret() -> str:
 
 
 def create_access_token(user_id: str, email: str) -> str:
+    now = datetime.now(timezone.utc)
     payload = {
         "sub": user_id,
         "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=12),
+        "iat": int(now.timestamp()),
+        "exp": now + timedelta(hours=12),
         "type": "access",
     }
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
+def is_active_admin(user: dict) -> bool:
+    """Seul le compte défini par ADMIN_EMAIL peut se connecter ; tout autre compte admin est bloqué (rien n'est supprimé)."""
+    return (user.get("email") or "").lower() == os.environ["ADMIN_EMAIL"].strip().lower()
 
 
 async def get_current_admin(authorization: Optional[str] = Header(None)) -> dict:
@@ -50,6 +57,9 @@ async def get_current_admin(authorization: Optional[str] = Header(None)) -> dict
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Jeton invalide")
     user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
-    if not user or user.get("role") != "admin":
+    if not user or user.get("role") != "admin" or not is_active_admin(user):
         raise HTTPException(status_code=401, detail="Accès refusé")
+    # Changement de mot de passe : toutes les sessions ouvertes avant sont invalidées.
+    if user.get("sessions_valid_after") and payload.get("iat", 0) < user["sessions_valid_after"]:
+        raise HTTPException(status_code=401, detail="Session expirée")
     return user

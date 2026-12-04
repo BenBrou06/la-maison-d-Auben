@@ -254,3 +254,10 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - pip-audit : FastAPI/Starlette propres ; restent pymongo 4.6.3 (5 avis, correctif 4.18.3, fonctions non utilisées), litellm/python-jose/ecdsa (non importés par l'app).
 - ALERTE : le mot de passe admin de test est en clair dans le dépôt GitHub PUBLIC (tests/*.py, test_reports) et ADMIN_PASSWORD Production est IDENTIQUE (deployer). 2 comptes admin en Production (a***@lamaisondauben.fr, l***@gmail.com). Rotation à faire par le propriétaire.
 - Production : 2 répliques × 1 worker → limites mémoire ×2, remises à zéro au redémarrage.
+
+## 2026-12-04 — Sécurisation des accès admin
+- ADMIN_PASSWORD live changé par le propriétaire (16:08 UTC), slot test NON changé (Preview garde l'ancien mot de passe public).
+- auth.py : iat dans le jeton + users.sessions_valid_after (posé par seed() lors d'une rotation) → sessions antérieures refusées ; is_active_admin : seul ADMIN_EMAIL peut se connecter (compte a***@lamaisondauben.fr bloqué en Production, rien supprimé).
+- Mot de passe retiré de 6 tests (tests/_creds.py) et 8 rapports ; memory/test_credentials.md pointe vers backend/.env. Analyse dépôt + 136 commits : aucun autre secret.
+- Procédure de réécriture d'historique : memory/git_history_cleanup.md (non exécutée). PROD_ADMIN_EMAIL/PROD_ADMIN_PASSWORD : inutilisés, à supprimer par le propriétaire.
+- Tests : security_p1 18, validation_e2e 10, pricing+startup 12 → 40 passed. Publication lancée à la demande du propriétaire.

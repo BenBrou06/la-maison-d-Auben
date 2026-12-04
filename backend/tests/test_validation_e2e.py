@@ -14,6 +14,7 @@ from types import SimpleNamespace as NS
 
 TEST_DB = f"auben_validation_tests_{uuid.uuid4().hex[:8]}"
 os.environ["DB_NAME"] = TEST_DB
+os.environ["ADMIN_EMAIL"] = "validation@example.com"  # compte admin actif des tests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import httpx  # noqa: E402

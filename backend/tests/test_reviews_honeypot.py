@@ -1,3 +1,6 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _creds import admin_creds  # noqa: E402
 # Reviews honeypot fix (iteration 26): suspect storage, confirm_suspect, logs, duplicates, too-fast, rate limit
 import os, uuid, time, subprocess
 import pytest, requests
@@ -19,7 +22,7 @@ def reset_rate():
 @pytest.fixture(scope="module")
 def admin():
     s = requests.Session()
-    r = s.post(f"{API}/admin/login", json={"email": "admin@lamaisondauben.fr", "password": "Auben2026!"})
+    r = s.post(f"{API}/admin/login", json=admin_creds())
     if r.status_code != 200:
         pytest.skip("admin login failed")
     s.headers["Authorization"] = "Bearer " + r.json()["access_token"]

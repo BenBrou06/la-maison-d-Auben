@@ -261,3 +261,9 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - Mot de passe retiré de 6 tests (tests/_creds.py) et 8 rapports ; memory/test_credentials.md pointe vers backend/.env. Analyse dépôt + 136 commits : aucun autre secret.
 - Procédure de réécriture d'historique : memory/git_history_cleanup.md (non exécutée). PROD_ADMIN_EMAIL/PROD_ADMIN_PASSWORD : inutilisés, à supprimer par le propriétaire.
 - Tests : security_p1 18, validation_e2e 10, pricing+startup 12 → 40 passed. Publication lancée à la demande du propriétaire.
+
+## 2026-12-05 — Réécriture de l'historique GitHub (fait, accord du propriétaire)
+- git filter-repo (remplacement du mot de passe admin uniquement) puis envoi forcé avec --force-with-lease des 28 branches ; aucun tag ; PR non modifiables.
+- GitHub main = b00b065 (empreinte f7f08326, identique à avant). 142 commits, 0 occurrence dans branches/messages/fichiers.
+- Restent : anciens SHA consultables via PR n°1–25 et cache GitHub → demande GitHub Support ; jeton GITHUB_HISTORY_TOKEN à révoquer + secret à supprimer ; sauvegarde privée /root/auben_git/backup_20261205-1445.bundle (contient l'ancien mot de passe) à supprimer après confirmation.
+- NE PLUS faire « Save to Github » depuis ce job (15 commits locaux contiennent l'ancien mot de passe) : nouveau job via Import from Github, puis Unlink repository ici.

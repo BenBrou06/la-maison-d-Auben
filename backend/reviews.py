@@ -158,13 +158,16 @@ async def _invite(token: str) -> dict:
     return inv
 
 
-async def _rate(request: Request, bucket: str, limit: int, window: int):
-    """Limite par appareil conservée en base (survit aux redémarrages) ; l'IP n'est stockée que sous forme d'empreinte."""
+async def _rate(request: Request, bucket: str, limit: int, window: int, subject: str = None,
+                detail: str = "Trop d'envois depuis cet appareil. Merci de réessayer plus tard."):
+    """Limite conservée en base (survit aux redémarrages, partagée entre processus) par appareil, ou par « subject »
+    (ex. adresse destinataire) ; IP et adresse ne sont stockées que sous forme d'empreinte (TTL 24 h)."""
     from server import _client_ip
-    key = hmac.new(os.environ["JWT_SECRET"].encode(), _client_ip(request).encode(), hashlib.sha256).hexdigest()[:32]
+    raw = subject.strip().lower() if subject else _client_ip(request)
+    key = hmac.new(os.environ["JWT_SECRET"].encode(), raw.encode(), hashlib.sha256).hexdigest()[:32]
     since = _now() - timedelta(seconds=window)
     if await db.rate_hits.count_documents({"bucket": bucket, "key": key, "at": {"$gt": since}}) >= limit:
-        raise HTTPException(429, "Trop d'envois depuis cet appareil. Merci de réessayer plus tard.")
+        raise HTTPException(429, detail)
     await db.rate_hits.insert_one({"bucket": bucket, "key": key, "at": _now()})
 
 

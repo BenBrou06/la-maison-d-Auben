@@ -242,3 +242,22 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - Constat (lecture seule) : Mongo Production = 5,99 € inchangé ; seed $setOnInsert, démarrage sans écriture Stripe. Événements Stripe LIVE : à chaque publication (16/11 09:29, 26/11 20:24 UTC) un programme extérieur au site (clés d'idempotence « <19 chiffres>_<6> », met à jour aussi les produits Stripe Car Cost / Budget Couple / Budget mensuel que le site ne modifie jamais) crée un prix 4,99 € qui prend la référence suivi_sportif ; le site le réparait ensuite (UUID). Le « retour à 4,99 € » est donc la référence Stripe, pas le prix en base.
 - Correctif : checkout_price() (lecture seule) facture le prix Stripe actif conforme au prix en base même si la référence a été réattribuée ; création seulement si aucun prix conforme ; santé admin = avertissement « Paiements corrects… » (non bloquant) + Synchroniser ; sync réactive un ancien prix conforme archivé au lieu d'en créer ; promo_coupon prend la référence en paramètre.
 - Tests : 41 passed ; scénario réel tests/manual_price_persistence.py (Stripe TEST) OK.
+
+## 2026-12-04 — Audit sécurité P1 (rapport Emergent 02/12) — Preview, non publié
+- P1-01 contact : accusé de réception sans aucun texte visiteur ; 1 accusé / adresse / 24 h (skipped_job "recent") ; piège zx_ctrl (message conservé, suspect, pas d'accusé) ; limites persistantes db.rate_hits (5/10 min + 20/jour par appareil, 5/jour par destinataire) via reviews._rate(subject=) ; filtre e-mail : URL en texte brut (https obligatoire, pas de raccourcisseur/IP/identifiants).
+- P1-02 : _known_transaction (format cs_ + transaction en base avant Stripe, rate limit) sur /payments/status et /orders/by-session ; anti-rafale Stripe 1,5 s/session ; run_in_threadpool pour Stripe/stockage (checkout, fulfill, media, vidéo, download, uploads, admin, renouvellement) ; Stripe timeout (10,20) ; request_guard.py (ASGI, avant lecture du corps : JWT admin requis pour écritures /api/admin/*, limites Content-Length, 411 si chunked) ; contrôle signature image ; vidéo : max 3 envois en cours + verrou par morceau ; FastAPI 0.165.1 / Starlette 1.10.0 (pip-audit propre).
+- Tests : tests/test_security_p1.py (base jetable, mocks) 16 passed ; + merch_pricing + startup_readonly = 28 passed. Suites API écrivant en base Preview non exécutées (consigne).
+
+## 2026-12-04 — Validation finale P1 (Preview, non publié)
+- GitHub main = 0a07434 (merge PR #24 de 46c7ac0) ; arbre identique à 46c7ac0 → seuls écarts = correctifs P1. requirements.txt rétabli dans l'ordre de main (4 lignes changées).
+- tests/test_validation_e2e.py (base jetable, Stripe TEST + paiement simulé) 10 passed ; test_security_p1 16 ; merch_pricing+startup_readonly 12 → 38 passed.
+- pip-audit : FastAPI/Starlette propres ; restent pymongo 4.6.3 (5 avis, correctif 4.18.3, fonctions non utilisées), litellm/python-jose/ecdsa (non importés par l'app).
+- ALERTE : le mot de passe admin de test est en clair dans le dépôt GitHub PUBLIC (tests/*.py, test_reports) et ADMIN_PASSWORD Production est IDENTIQUE (deployer). 2 comptes admin en Production (a***@lamaisondauben.fr, l***@gmail.com). Rotation à faire par le propriétaire.
+- Production : 2 répliques × 1 worker → limites mémoire ×2, remises à zéro au redémarrage.
+
+## 2026-12-04 — Sécurisation des accès admin
+- ADMIN_PASSWORD live changé par le propriétaire (16:08 UTC), slot test NON changé (Preview garde l'ancien mot de passe public).
+- auth.py : iat dans le jeton + users.sessions_valid_after (posé par seed() lors d'une rotation) → sessions antérieures refusées ; is_active_admin : seul ADMIN_EMAIL peut se connecter (compte a***@lamaisondauben.fr bloqué en Production, rien supprimé).
+- Mot de passe retiré de 6 tests (tests/_creds.py) et 8 rapports ; memory/test_credentials.md pointe vers backend/.env. Analyse dépôt + 136 commits : aucun autre secret.
+- Procédure de réécriture d'historique : memory/git_history_cleanup.md (non exécutée). PROD_ADMIN_EMAIL/PROD_ADMIN_PASSWORD : inutilisés, à supprimer par le propriétaire.
+- Tests : security_p1 18, validation_e2e 10, pricing+startup 12 → 40 passed. Publication lancée à la demande du propriétaire.

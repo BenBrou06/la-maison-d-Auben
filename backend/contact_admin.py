@@ -90,12 +90,12 @@ def owner_notification_html(m: dict, with_content: bool = True) -> str:
     ))
 
 
-def confirmation_html(m: dict, with_subject: bool = True) -> str:
-    subj = (f'<p>Objet de votre demande : <strong>{_text(m["subject"])}</strong></p>'
-            if with_subject and m.get("subject") else "")
+def confirmation_html(m: dict) -> str:
+    # Envoyé à une adresse non vérifiée : AUCUN texte saisi par le visiteur (nom, sujet, message) n'y figure,
+    # pour que l'e-mail ne puisse pas servir à relayer un contenu choisi par un tiers.
     return _layout("L'aubaine pour mieux s'organiser.", (
-        f'<h1 style="color:#1E3A2B;font-size:20px;margin:0 0 14px">Merci pour votre message{", " + _text(m["name"]) if with_subject else ""}</h1>'
-        f'<p>Nous avons bien reçu votre message le {fr_date(m["created_at"])}.</p>{subj}'
+        '<h1 style="color:#1E3A2B;font-size:20px;margin:0 0 14px">Merci pour votre message</h1>'
+        f'<p>Nous avons bien reçu votre message le {fr_date(m["created_at"])}.</p>'
         '<p>L\'équipe de La Maison d\'Auben va l\'étudier et vous répondra par e-mail à cette adresse.</p>'
         '<p style="color:#626D66;font-size:13px">Vous recevez cet e-mail parce que vous nous avez écrit via le formulaire '
         'de contact. Vos coordonnées servent uniquement à traiter cette demande : ce n\'est pas une inscription à notre newsletter.</p>'
@@ -147,11 +147,7 @@ async def _deliver_job(kind: str, m: dict) -> dict:
             return {**r2, "content_omitted": True, "first_error": r["error"]} if r2.get("id") else r2
         return r
     subject = "Nous avons bien reçu votre message — La Maison d'Auben"
-    r = await deliver(to=m["email"], subject=subject, html=confirmation_html(m), reply_to=owner)
-    if r.get("kind") == "refused_local":
-        r2 = await deliver(to=m["email"], subject=subject, html=confirmation_html(m, with_subject=False), reply_to=owner)
-        return {**r2, "content_omitted": True, "first_error": r["error"]} if r2.get("id") else r2
-    return r
+    return await deliver(to=m["email"], subject=subject, html=confirmation_html(m), reply_to=owner)
 
 
 async def run_job(mid: str, kind: str) -> None:
@@ -193,6 +189,11 @@ def schedule(mid: str) -> None:
 
 def new_job() -> dict:
     return {"status": "pending", "attempts": 0, "next_at": iso()}
+
+
+def skipped_job(reason: str) -> dict:
+    # Accusé de réception volontairement non envoyé (jamais relancé automatiquement ni manuellement).
+    return {"status": "skipped", "reason": reason, "attempts": 0, "skipped_at": iso()}
 
 
 async def mark_stuck() -> int:

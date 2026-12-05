@@ -8,6 +8,7 @@ from typing import Optional
 
 import stripe
 from fastapi import APIRouter, Depends, HTTPException
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from auth import get_current_admin
@@ -128,12 +129,12 @@ async def renew_download(order_id: str, inp: RenewInput, admin=Depends(get_curre
     try:
         if not path:
             raise LookupError
-        get_object(path)
+        await run_in_threadpool(get_object, path)
     except Exception:
         msg = "Le fichier de ce produit est introuvable dans le stockage : ajoutez-le dans « Produits » avant de renouveler."
         await _log(order_id, admin, "refused", detail="fichier indisponible")
         raise HTTPException(409, msg)
-    check = verify_payment(order)
+    check = await run_in_threadpool(verify_payment, order)
     method, reason = "stripe", None
     if check.get("refused"):
         await _log(order_id, admin, "refused", detail=check["refused"])

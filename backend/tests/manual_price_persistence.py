@@ -1,3 +1,6 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _creds import admin_creds  # noqa: E402
 # Scénario Preview (Stripe TEST uniquement) : persistance du prix + programme extérieur simulé. Usage : python3 manual_price_persistence.py
 import os, sys, time, subprocess, asyncio, requests, stripe
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -8,7 +11,7 @@ keys = select_stripe_keys(os.environ)
 assert keys["environment"] == "preview" and keys["secret"].startswith(("sk_test_", "rk_test_")), "Preview + TEST uniquement"
 stripe.api_key = keys["secret"]
 API = open("/app/frontend/.env").read().split("REACT_APP_BACKEND_URL=")[1].split()[0] + "/api"
-H = {"Authorization": "Bearer " + requests.post(f"{API}/admin/login", json={"email": "admin@lamaisondauben.fr", "password": "[MOT DE PASSE RETIRÉ]"}).json()["access_token"]}
+H = {"Authorization": "Bearer " + requests.post(f"{API}/admin/login", json=admin_creds()).json()["access_token"]}
 KEYS = ["suivi_sportif", "budget_mensuel"]
 
 

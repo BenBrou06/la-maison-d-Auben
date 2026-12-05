@@ -1,3 +1,6 @@
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _creds import admin_creds  # noqa: E402
 # Merch features (promotions, Stripe checkout w/ promo, reassurance, testimonials, video upload) - API regression
 # Run with: /etc/supervisor/emergent-env-exec pytest tests/test_merch_features.py -p no:xdist
 import os
@@ -23,7 +26,7 @@ def _base():
 
 BASE_URL = _base()
 SLUG = "budget-mensuel"
-ADMIN = {"email": "admin@lamaisondauben.fr", "password": "[MOT DE PASSE RETIRÉ]"}
+ADMIN = admin_creds()
 CONSENT = "retractation-v1-2026-06"
 
 

@@ -62,6 +62,8 @@ def contextual_sensitive_issue(text: str):
 
 
 _HOSTISH = re.compile(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})", re.I)
+# Adresses web écrites en texte brut (hors href/src) : mêmes règles que les liens (G3).
+_TEXT_URL = re.compile(r"(?:\b[a-z][a-z0-9+.-]*://|\bwww\.)[^\s<>\"']+", re.I)
 
 
 def _host_ok(host: str) -> bool:
@@ -126,6 +128,17 @@ def _assert_safe_email(subject: str, html: str, contextual: bool = False) -> Non
         host = urlparse(low).hostname or ""
         if not _host_ok(host) or urlparse(low).username is not None:
             raise ValueError(f"Shortened, numeric-host or credential-bearing URL: {url!r} (G3)")
+    visible = unescape(re.sub(r"<[^>]+>", " ", f"{subject}\n{html}"))
+    for m in _TEXT_URL.finditer(visible):
+        raw = m.group(0).rstrip(".,;:!?)»")
+        low = raw.lower()
+        if low.startswith("www."):
+            low = "https://" + low
+        if not low.startswith("https://"):
+            raise ValueError(f"Plain-text address must be https: {raw!r} (G3)")
+        parsed = urlparse(low)
+        if not _host_ok(parsed.hostname or "") or parsed.username is not None:
+            raise ValueError(f"Shortened, numeric-host or credential-bearing plain-text URL: {raw!r} (G3)")
     for href, text in scan.anchors:
         real = urlparse(href.strip().lower()).hostname or ""
         if not real:

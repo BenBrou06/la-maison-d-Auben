@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Mail, Send, MessageCircle } from "lucide-react";
@@ -12,16 +12,18 @@ export default function Contact() {
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
   const c = useContent("contact");
+  const trap = useRef(null);
 
   const submit = async (e) => {
     e.preventDefault();
     setLoading(true);
     try {
-      await sendContact(form);
+      await sendContact({ ...form, zx_ctrl: trap.current?.value || "" });
       setSent(true);
       toast.success("Message envoyé. Merci !");
-    } catch {
-      toast.error("Une erreur est survenue. Réessayez.");
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : "Une erreur est survenue. Réessayez.");
     } finally {
       setLoading(false);
     }
@@ -58,6 +60,10 @@ export default function Contact() {
               </div>
               <input maxLength={200} placeholder="Sujet" aria-label="Sujet" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className={field} data-testid="contact-subject" />
               <textarea required maxLength={5000} rows={5} placeholder="Votre message" aria-label="Votre message" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className={field} data-testid="contact-message" />
+              {/* Piège anti-robot : hors écran, inerte (ni clavier, ni lecteur d'écran, ni remplissage automatique). */}
+              <div aria-hidden="true" inert style={{ position: "absolute", left: "-10000px", top: "auto", width: 1, height: 1, overflow: "hidden" }}>
+                <label>Ne pas remplir<input ref={trap} type="text" name="zx_ctrl" tabIndex={-1} autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" defaultValue="" data-testid="contact-hp" /></label>
+              </div>
               <button type="submit" disabled={loading} data-testid="contact-submit" className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A2B] px-6 py-3.5 font-medium text-[#FAF8F5] transition-all hover:bg-[#3B6B4C] disabled:opacity-70">
                 {loading ? "Envoi…" : <>{c.submit_label} <Send className="h-4 w-4" /></>}
               </button>

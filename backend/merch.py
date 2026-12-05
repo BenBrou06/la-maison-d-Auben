@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from database import db
 from auth import get_current_admin
+from starlette.concurrency import run_in_threadpool
 from storage import put_object, APP_NAME
 
 logger = logging.getLogger("merch")
@@ -194,6 +195,7 @@ MAX_VIDEO_BYTES = 80 * 1024 * 1024
 CHUNK_BYTES = 4 * 1024 * 1024
 VIDEO_TYPES = {"mp4": "video/mp4", "webm": "video/webm"}
 UPLOAD_DIR = "/tmp/auben_video_uploads"
+MAX_PENDING_UPLOADS = 3  # au plus 3 × 80 Mo de fichiers temporaires
 
 
 class VideoInit(BaseModel):
@@ -228,6 +230,8 @@ async def video_init(inp: VideoInit, admin=Depends(get_current_admin)):
     if inp.size > MAX_VIDEO_BYTES:
         raise HTTPException(400, f"Vidéo trop lourde ({inp.size / 1048576:.0f} Mo). Taille maximale : {MAX_VIDEO_BYTES // 1048576} Mo. Raccourcissez-la ou réduisez sa résolution.")
     await _purge_stale_uploads()
+    if await db.video_uploads.count_documents({}) >= MAX_PENDING_UPLOADS:
+        raise HTTPException(429, "Plusieurs envois de vidéo sont déjà en cours. Terminez-les ou patientez une heure.")
     uid = uuid.uuid4().hex
     os.makedirs(os.path.join(UPLOAD_DIR, uid), exist_ok=True)
     await db.video_uploads.insert_one({"id": uid, "ext": ext, "size": inp.size, "filename": inp.filename,
@@ -243,9 +247,18 @@ async def video_chunk(uid: str, index: int, request: Request, admin=Depends(get_
     body = await request.body()
     if not body or len(body) > CHUNK_BYTES or index != up["received"] // CHUNK_BYTES or up["received"] + len(body) > up["size"]:
         raise HTTPException(400, "Morceau de vidéo invalide. Recommencez l'envoi.")
-    with open(os.path.join(UPLOAD_DIR, uid, "data"), "ab") as f:
-        f.write(body)
-    await db.video_uploads.update_one({"id": uid}, {"$inc": {"received": len(body)}})
+    # Verrou atomique : deux envois simultanés du même morceau ne peuvent pas écrire tous les deux.
+    claim = await db.video_uploads.update_one({"id": uid, "received": up["received"], "busy": {"$ne": True}},
+                                              {"$set": {"busy": True}})
+    if not claim.modified_count:
+        raise HTTPException(409, "Ce morceau est déjà en cours d'envoi.")
+    try:
+        with open(os.path.join(UPLOAD_DIR, uid, "data"), "ab") as f:
+            f.write(body)
+    except OSError:
+        await db.video_uploads.update_one({"id": uid}, {"$set": {"busy": False}})
+        raise HTTPException(507, "Espace temporaire insuffisant pour la vidéo. Réessayez plus tard.")
+    await db.video_uploads.update_one({"id": uid}, {"$inc": {"received": len(body)}, "$set": {"busy": False}})
     return {"received": up["received"] + len(body)}
 
 
@@ -264,7 +277,7 @@ async def video_complete(uid: str, admin=Depends(get_current_admin)):
             raise HTTPException(400, "Ce fichier n'est pas une vidéo MP4 ou WebM lisible.")
         path = f"{APP_NAME}/videos/{uuid.uuid4()}.{up['ext']}"
         try:
-            put_object(path, data, VIDEO_TYPES[up["ext"]])
+            await run_in_threadpool(put_object, path, data, VIDEO_TYPES[up["ext"]])
         except Exception as e:
             logger.error(f"Video storage failed: {type(e).__name__}")
             raise HTTPException(502, "Le stockage de la vidéo a échoué. Réessayez.")

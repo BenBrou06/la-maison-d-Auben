@@ -20,6 +20,11 @@ const SEND = {
   sent: { label: "Envoyée", cls: "text-[#3B6B4C]" },
   failed: { label: "Échec", cls: "text-[#8A2A1F]" },
   uncertain: { label: "Incertain", cls: "text-[#8A5A12]" },
+  skipped: { label: "Non envoyé", cls: "text-[#626D66]" },
+};
+const SKIP_REASON = {
+  recent: "un accusé de réception a déjà été envoyé à cette adresse dans les dernières 24 h",
+  suspect: "message suspect (robot possible) : aucun e-mail envoyé au visiteur",
 };
 const KIND = {
   temporary: "erreur temporaire du fournisseur",
@@ -150,6 +155,7 @@ function Notifications({ m, refresh }) {
             {j.status === "sent" && j.sent_at && <> · {fmt(j.sent_at)}</>}
             {j.content_omitted && <> · contenu non inclus (filtre de sécurité)</>}
             {j.status === "pending" && j.error && <> · nouvel essai automatique prévu</>}
+            {j.status === "skipped" && <> · {SKIP_REASON[j.reason] || "envoi volontairement omis"}</>}
             {["failed", "uncertain"].includes(j.status) && <span className="text-[#8A2A1F]"> · {j.status === "uncertain" ? "interrompu sans confirmation du fournisseur" : errText(j)}</span>}
             <RetryButton job={j} testid={`message-${k}-retry-${m.id}`} run={retry(k)} />
           </p>

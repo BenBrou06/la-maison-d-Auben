@@ -113,7 +113,7 @@ export const CONTENT_PAGES = [
     { name: "eyebrow", label: "Surtitre", type: "text", default: "Contact" },
     { name: "title", label: "Titre", type: "text", default: "Parlons-en" },
     { name: "intro", label: "Texte", type: "textarea", default: "Une question sur un produit, un souci de téléchargement, une idée ? Nous sommes une vraie petite équipe et nous lisons chaque message." },
-    { name: "email", label: "E-mail affiché", type: "text", default: "lamaisondauben@gmail.com" },
+    { name: "email", label: "E-mail affiché", type: "text", default: "contact@la-maison-dauben.com" },
     { name: "response_time", label: "Délai de réponse affiché", type: "text", default: "Réponse sous 48h ouvrées" },
     { name: "submit_label", label: "Bouton d'envoi", type: "text", default: "Envoyer le message" },
     { name: "success_title", label: "Confirmation — titre", type: "text", default: "Message envoyé !" },

@@ -21,7 +21,7 @@ PUBLIC_BASE_URL = os.environ["PUBLIC_BASE_URL"].rstrip("/")
 DRY_RUN = os.environ.get("NEWSLETTER_DRY_RUN", "").lower() == "true"
 CONFIRM_WORD = "ENVOYER"
 IDENTITY = ("La Maison d'Auben — BROU, entrepreneur individuel — 885 Chemin de la Sine, 06140 Vence, France — "
-            "SIRET 130 351 562 00017 — lamaisondauben@gmail.com")
+            "SIRET 130 351 562 00017 — contact@la-maison-dauben.com")
 _URL = re.compile(r"https://[^\s<>\"']+")
 _tasks = set()
 _send_lock = asyncio.Lock()

@@ -2,6 +2,7 @@ import os
 import re
 import ipaddress
 import logging
+import asyncio
 import httpx
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -13,6 +14,14 @@ EMAIL_BASE_URL = "https://integrations.emergentagent.com"
 EMAIL_KEY = os.environ.get("EMERGENT_EMAIL_KEY")
 EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "La Maison d'Auben")
 EMAIL_REPLY_TO = os.environ.get("EMAIL_REPLY_TO")
+# Resend (clé du propriétaire) : utilisé dès que RESEND_API_KEY est définie, sinon envoi Emergent inchangé.
+RESEND_URL = "https://api.resend.com/emails"
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
+EMAIL_FROM_ADDRESS = os.environ.get("EMAIL_FROM_ADDRESS")
+
+
+def email_provider() -> str:
+    return "resend" if RESEND_API_KEY else "emergent"
 
 _SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
 _CRED_ASK = ("reply with your password", "reply with the code", "send your password", "cvv",
@@ -148,12 +157,51 @@ def _assert_safe_email(subject: str, html: str, contextual: bool = False) -> Non
                 raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
 
 
-async def send_email_result(*, to: str, subject: str, html: str, reply_to: str = None, contextual: bool = False) -> dict:
+def _provider_error(code: int, text: str) -> dict:
+    kind = "temporary" if code in (408, 425, 429) or code >= 500 else "refused"
+    return {"id": None, "kind": kind, "error": f"HTTP {code} : {text[:200]}"}
+
+
+async def _send_resend(*, to: str, subject: str, html: str, reply_to: str = None, idempotency_key: str = None) -> dict:
+    if not EMAIL_FROM_ADDRESS:
+        return {"id": None, "kind": "refused", "error": "EMAIL_FROM_ADDRESS non configurée."}
+    payload = {"from": f"{EMAIL_FROM_NAME} <{EMAIL_FROM_ADDRESS}>", "to": [to], "subject": subject, "html": html}
+    if reply_to or EMAIL_REPLY_TO:
+        payload["reply_to"] = reply_to or EMAIL_REPLY_TO
+    headers = {"Authorization": f"Bearer {RESEND_API_KEY}"}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key[:256]  # Resend ignore un 2e envoi identique sous 24 h
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            for attempt in (1, 2):
+                resp = await client.post(RESEND_URL, headers=headers, json=payload)
+                if resp.status_code != 429 or attempt == 2:
+                    break
+                # Limite de débit Resend : une seule nouvelle tentative, après le délai indiqué (max 2 s).
+                try:
+                    wait = min(float(resp.headers.get("retry-after", "1")), 2.0)
+                except ValueError:
+                    wait = 1.0
+                await asyncio.sleep(max(wait, 0.5))
+        if resp.status_code >= 400:
+            logger.error(f"Email send error (Resend): HTTP {resp.status_code} {resp.text[:300]}")
+            return _provider_error(resp.status_code, resp.text)
+        eid = resp.json().get("id")
+        return {"id": eid} if eid else {"id": None, "kind": "temporary", "error": "Réponse du fournisseur sans identifiant."}
+    except Exception as e:
+        logger.error(f"Email send error (Resend): {type(e).__name__}")
+        return {"id": None, "kind": "temporary", "error": type(e).__name__}
+
+
+async def send_email_result(*, to: str, subject: str, html: str, reply_to: str = None, contextual: bool = False,
+                            idempotency_key: str = None) -> dict:
     """{"id"} si accepté, sinon {"kind": refused_local|refused|temporary, "error"}."""
     try:
         _assert_safe_email(subject, html, contextual=contextual)
     except ValueError as e:
         return {"id": None, "kind": "refused_local", "error": str(e)}
+    if RESEND_API_KEY:
+        return await _send_resend(to=to, subject=subject, html=html, reply_to=reply_to, idempotency_key=idempotency_key)
     payload = {"to": [to], "subject": subject, "html": html, "from_name": EMAIL_FROM_NAME}
     if reply_to or EMAIL_REPLY_TO:
         payload["contact_email"] = reply_to or EMAIL_REPLY_TO
@@ -168,10 +216,8 @@ async def send_email_result(*, to: str, subject: str, html: str, reply_to: str =
         eid = resp.json().get("id")
         return {"id": eid} if eid else {"id": None, "kind": "temporary", "error": "Réponse du fournisseur sans identifiant."}
     except httpx.HTTPStatusError as e:
-        code = e.response.status_code
-        logger.error(f"Email send error: HTTP {code} {e.response.text[:300]}")
-        kind = "temporary" if code in (408, 425, 429) or code >= 500 else "refused"
-        return {"id": None, "kind": kind, "error": f"HTTP {code} : {e.response.text[:200]}"}
+        logger.error(f"Email send error: HTTP {e.response.status_code} {e.response.text[:300]}")
+        return _provider_error(e.response.status_code, e.response.text)
     except Exception as e:
         logger.error(f"Email send error: {str(e)}")
         return {"id": None, "kind": "temporary", "error": type(e).__name__}

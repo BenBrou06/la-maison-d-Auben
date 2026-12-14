@@ -273,3 +273,4 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - contact_admin.py : clés anti-doublon pour notification/accusé/réponse ; Reply-To client = EMAIL_REPLY_TO (sinon OWNER_EMAIL).
 - Secrets : RESEND_API_KEY (live, partagé Preview) ; EMAIL_FROM_ADDRESS et EMAIL_REPLY_TO = contact@la-maison-dauben.com.
 - Tests : tests/test_resend_emailer.py 14 passed ; security_p1 18, validation_e2e 10, pricing+startup 12. Envois réels de test : delivered@resend.dev et contact@la-maison-dauben.com.
+- 2026-12-14 : publié en Production avec accord. Prod : code Resend actif, RESEND_API_KEY/EMAIL_FROM_ADDRESS/EMAIL_REPLY_TO/EMAIL_FROM_NAME présents, adresses = contact@la-maison-dauben.com, démarrage OK, aucune erreur e-mail. RESEND_API_KEY : slots live (Production) et test (Preview, ajouté 11:42) séparés ; égalité des valeurs non vérifiable par outil.

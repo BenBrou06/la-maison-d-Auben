@@ -61,7 +61,7 @@ def sent(monkeypatch):
     out = []
     monkeypatch.setattr(contact_admin, "DRY_RUN", False)
 
-    async def fake_send(*, to, subject, html, reply_to=None, contextual=False):
+    async def fake_send(*, to, subject, html, reply_to=None, contextual=False, idempotency_key=None):
         try:
             server_emailer._assert_safe_email(subject, html, contextual=contextual)
         except ValueError as e:

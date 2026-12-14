@@ -114,7 +114,7 @@ def reply_html(m: dict, body: str) -> str:
 
 
 # ---------- Envoi ----------
-async def deliver(*, to: str, subject: str, html: str, reply_to: str = None) -> dict:
+async def deliver(*, to: str, subject: str, html: str, reply_to: str = None, idempotency_key: str = None) -> dict:
     if DRY_RUN:
         try:
             _assert_safe_email(subject, html, contextual=True)
@@ -129,7 +129,8 @@ async def deliver(*, to: str, subject: str, html: str, reply_to: str = None) -> 
         logger.info(f"[SIMULATION] e-mail non envoyé : {subject!r}")
         return {"id": f"simulated-{uuid.uuid4().hex[:12]}"}
     try:
-        return await send_email_result(to=to, subject=subject, html=html, reply_to=reply_to, contextual=True)
+        return await send_email_result(to=to, subject=subject, html=html, reply_to=reply_to, contextual=True,
+                                       idempotency_key=idempotency_key)
     except Exception as e:
         logger.error(f"Contact e-mail : erreur inattendue ({type(e).__name__})")
         return {"id": None, "kind": "temporary", "error": type(e).__name__}
@@ -141,13 +142,15 @@ async def _deliver_job(kind: str, m: dict) -> dict:
         if not owner:
             return {"id": None, "kind": "refused", "error": "OWNER_EMAIL non configurée."}
         subject = "Nouveau message reçu — La Maison d'Auben"
-        r = await deliver(to=owner, subject=subject, html=owner_notification_html(m))
+        r = await deliver(to=owner, subject=subject, html=owner_notification_html(m), idempotency_key=f"contact-{m['id']}-owner")
         if r.get("kind") == "refused_local":
-            r2 = await deliver(to=owner, subject=subject, html=owner_notification_html(m, with_content=False))
+            r2 = await deliver(to=owner, subject=subject, html=owner_notification_html(m, with_content=False),
+                               idempotency_key=f"contact-{m['id']}-owner-short")
             return {**r2, "content_omitted": True, "first_error": r["error"]} if r2.get("id") else r2
         return r
     subject = "Nous avons bien reçu votre message — La Maison d'Auben"
-    return await deliver(to=m["email"], subject=subject, html=confirmation_html(m), reply_to=owner)
+    return await deliver(to=m["email"], subject=subject, html=confirmation_html(m),
+                         reply_to=os.environ.get("EMAIL_REPLY_TO") or owner, idempotency_key=f"contact-{m['id']}-ack")
 
 
 async def run_job(mid: str, kind: str) -> None:
@@ -288,7 +291,9 @@ async def _send_reply(m: dict, subject: str, body: str, request_id: str, retry_o
         {"$push": {"replies": entry}})
     if not res.modified_count:
         raise HTTPException(409, "Un envoi est déjà en cours pour ce message ou cette réponse a déjà été traitée.")
-    r = await deliver(to=m["email"], subject=subject, html=reply_html(m, body), reply_to=os.environ.get("OWNER_EMAIL"))
+    r = await deliver(to=m["email"], subject=subject, html=reply_html(m, body),
+                      reply_to=os.environ.get("EMAIL_REPLY_TO") or os.environ.get("OWNER_EMAIL"),
+                      idempotency_key=f"contact-reply-{request_id}")
     if r.get("id"):
         done = {"status": "sent", "email_id": r["id"], "sent_at": iso(), "simulated": DRY_RUN}
     else:

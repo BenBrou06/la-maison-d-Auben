@@ -28,7 +28,7 @@ export default function NewsletterUnsubscribe() {
         <h1 className="font-serif text-4xl font-bold text-[#1E3A2B]">Désinscription</h1>
         {!token ? (
           <p className="mt-6 text-[#626D66]" data-testid="unsubscribe-missing-token">
-            Lien incomplet. Utilisez le lien reçu par e-mail ou écrivez-nous à lamaisondauben@gmail.com.
+            Lien incomplet. Utilisez le lien reçu par e-mail ou écrivez-nous à contact@la-maison-dauben.com.
           </p>
         ) : state === "done" ? (
           <p className="mt-6 text-[#1E3A2B]" role="status" data-testid="unsubscribe-success">{message}</p>

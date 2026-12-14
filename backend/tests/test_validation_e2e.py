@@ -83,7 +83,7 @@ def fakes(monkeypatch):
         EMAILS.append(kw)
         return "fake-" + uuid.uuid4().hex[:6]
 
-    async def send_result(*, to, subject, html, reply_to=None, contextual=False):
+    async def send_result(*, to, subject, html, reply_to=None, contextual=False, idempotency_key=None):
         server.emailer_assert(subject, html, contextual)
         EMAILS.append({"to": to, "subject": subject, "html": html})
         return {"id": "fake-" + uuid.uuid4().hex[:6]}

@@ -2,7 +2,7 @@ import { WITHDRAWAL_CONSENT_TEXT } from "@/lib/site";
 
 // Pages légales — décrivent uniquement les traitements réellement implémentés sur le site.
 export const LEGAL_UPDATED = "juin 2026";
-const EMAIL = "lamaisondauben@gmail.com";
+const EMAIL = "contact@la-maison-dauben.com";
 
 export const LEGAL_PAGES = {
   "mentions-legales": {

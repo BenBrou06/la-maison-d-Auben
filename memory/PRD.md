@@ -267,3 +267,14 @@ Le fichier Excel « Budget mensuel » est actuellement un **PLACEHOLDER .xlsx** 
 - GitHub main = b00b065 (empreinte f7f08326, identique à avant). 142 commits, 0 occurrence dans branches/messages/fichiers.
 - Restent : anciens SHA consultables via PR n°1–25 et cache GitHub → demande GitHub Support ; jeton GITHUB_HISTORY_TOKEN à révoquer + secret à supprimer ; sauvegarde privée /root/auben_git/backup_20261205-1445.bundle (contient l'ancien mot de passe) à supprimer après confirmation.
 - NE PLUS faire « Save to Github » depuis ce job (15 commits locaux contiennent l'ancien mot de passe) : nouveau job via Import from Github, puis Unlink repository ici.
+
+## 2026-12-14 — Envoi des e-mails via Resend (Preview, non publié)
+- emailer.py : _send_resend (POST api.resend.com/emails, from "EMAIL_FROM_NAME <EMAIL_FROM_ADDRESS>", reply_to défaut EMAIL_REPLY_TO, Idempotency-Key optionnelle, 1 nouvelle tentative sur 429, erreurs classées refused/temporary) utilisé dès que RESEND_API_KEY existe ; sinon chemin Emergent inchangé. Interfaces send_email/send_email_result conservées (+ idempotency_key optionnel).
+- contact_admin.py : clés anti-doublon pour notification/accusé/réponse ; Reply-To client = EMAIL_REPLY_TO (sinon OWNER_EMAIL).
+- Secrets : RESEND_API_KEY (live, partagé Preview) ; EMAIL_FROM_ADDRESS et EMAIL_REPLY_TO = contact@la-maison-dauben.com.
+- Tests : tests/test_resend_emailer.py 14 passed ; security_p1 18, validation_e2e 10, pricing+startup 12. Envois réels de test : delivered@resend.dev et contact@la-maison-dauben.com.
+- 2026-12-14 : publié en Production avec accord. Prod : code Resend actif, RESEND_API_KEY/EMAIL_FROM_ADDRESS/EMAIL_REPLY_TO/EMAIL_FROM_NAME présents, adresses = contact@la-maison-dauben.com, démarrage OK, aucune erreur e-mail. RESEND_API_KEY : slots live (Production) et test (Preview, ajouté 11:42) séparés ; égalité des valeurs non vérifiable par outil.
+
+## 2026-12-14 — Harmonisation adresse pro (Preview, non publié)
+- contact@la-maison-dauben.com remplace le Gmail : newsletter_admin.IDENTITY (pied de newsletter), frontend content/legal.js (EMAIL), schema.js (défaut e-mail page Contact), NewsletterUnsubscribe.jsx, PRODUCTION.md. Tests : tests/test_email_addresses.py (3).
+- Production : textes légaux ENREGISTRÉS en base (mentions légales §4, confidentialité §1 et §7, produits numériques §4) contiennent encore le Gmail → à corriger par le propriétaire dans Admin › Pages (le code ne les écrase pas).

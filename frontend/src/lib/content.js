@@ -6,8 +6,17 @@ import { defaultsFor } from "@/content/schema";
 
 // Contenu d'une page = valeurs par défaut du code + champs modifiés depuis l'admin.
 export function useContent(key) {
-  const { data = {} } = useQuery({ queryKey: ["site-content"], queryFn: getContent, staleTime: 60_000 });
-  return { ...defaultsFor(key), ...(data[key] || {}) };
+  const { data = {}, isLoading } = useQuery({
+    queryKey: ["site-content"],
+    queryFn: getContent,
+    staleTime: 60_000
+  });
+
+  return {
+    ...defaultsFor(key),
+    ...(data[key] || {}),
+    _isLoading: isLoading
+  };
 }
 
 const LINK = /\[([^\]]+)\]\(((?:https:\/\/|mailto:|\/)[^\s)]+)\)/g;

@@ -28,7 +28,7 @@ export default function Home() {
   const c = useContent("home");
   const avis = useContent("avis");
   const featured = (c.featured_slug && products.find((p) => p.slug === c.featured_slug)) || products.find((p) => p.purchasable);
-  const heroImage = c.hero_image ? mediaUrl(c.hero_image) : HERO_DEFAULT_IMAGE;
+  const heroImage = c._isLoading ? "" : c.hero_image ? mediaUrl(c.hero_image) : HERO_DEFAULT_IMAGE;
   const heroFramed = c.hero_image_frame_enabled !== false;
   const heroCaption = (c.hero_caption || "").trim();
   const dest = c.hero_cta_primary_destination;
@@ -78,8 +78,20 @@ export default function Home() {
           </Reveal>
           <Reveal delay={0.15}>
             <div className="relative">
-              {heroFramed && <div className="absolute -inset-6 -z-10 rounded-[2rem] bg-gradient-to-br from-[#EAF0EC] to-[#F2EDE4]" data-testid="hero-frame-decor" />}
-              <HeroVisual url={heroImage} caption={heroCaption || "Image principale de La Maison d'Auben"} framed={heroFramed} />
+              {!c._isLoading && heroFramed && <div className="absolute -inset-6 -z-10 rounded-[2rem] bg-gradient-to-br from-[#EAF0EC] to-[#F2EDE4]" data-testid="hero-frame-decor" />}
+              {c._isLoading ? (
+                <div
+                  className={`aspect-[16/10] w-full rounded-2xl bg-[#EAF0EC] animate-pulse ${
+                    heroFramed ? "border border-[#E2DDD5]" : ""
+                  }`}
+                />
+              ) : (
+                <HeroVisual
+                  url={heroImage}
+                  caption={heroCaption || "Image principale de La Maison d'Auben"}
+                  framed={heroFramed}
+                />
+              )}
               {heroCaption && <p className="mt-4 text-center font-serif text-sm italic text-[#626D66] sm:text-base" data-testid="hero-caption">{heroCaption}</p>}
             </div>
           </Reveal>

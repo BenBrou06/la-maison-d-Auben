@@ -78,7 +78,7 @@ export default function Home() {
           </Reveal>
           <Reveal delay={0.15}>
             <div className="relative">
-              {heroFramed && <div className="absolute -inset-6 -z-10 rounded-[2rem] bg-gradient-to-br from-[#EAF0EC] to-[#F2EDE4]" data-testid="hero-frame-decor" />}
+              {!c._isLoading && heroFramed && <div className="absolute -inset-6 -z-10 rounded-[2rem] bg-gradient-to-br from-[#EAF0EC] to-[#F2EDE4]" data-testid="hero-frame-decor" />}
               {c._isLoading ? (
                 <div
                   className={`aspect-[16/10] w-full rounded-2xl bg-[#EAF0EC] animate-pulse ${

@@ -1,9 +1,13 @@
 # Tests P1-01 / P1-02 (rapport Emergent du 02/12/2026) — base MongoDB ISOLÉE (supprimée à la fin), Stripe et
 # stockage simulés : aucune donnée Preview/Production, aucun appel Stripe ni e-mail réel.
 import asyncio
+import hashlib
+import io
 import os
 import sys
 import uuid
+import zipfile
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 
 TEST_DB = f"auben_security_tests_{uuid.uuid4().hex[:8]}"
@@ -45,6 +49,43 @@ def ip_headers(ip):
 async def call(method, path, headers=None, **kw):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://t") as c:
         return await c.request(method, path, headers=headers or {}, **kw)
+
+
+def make_test_zip(entries, comment=b"test archive"):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.comment = comment
+        for path, contents in entries:
+            archive.writestr(path, contents)
+    return buffer.getvalue()
+
+
+def read_test_zip(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return archive.namelist(), {name: archive.read(name) for name in archive.namelist()}, archive.comment
+
+
+def create_download(loop, slug, token, filename, customer_name=None, *, expires_at=None, count=0, limit=25):
+    path = f"test-downloads/{slug}"
+    product = {
+        "slug": slug,
+        "download_storage_path": path,
+        "download_filename": filename,
+    }
+    order = {
+        "id": str(uuid.uuid4()),
+        "session_id": f"download-test-{uuid.uuid4().hex}",
+        "download_token": token,
+        "product_slug": slug,
+        "download_expires_at": (expires_at or datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        "download_count": count,
+        "download_limit": limit,
+    }
+    if customer_name is not None:
+        order["customer_name"] = customer_name
+    run(loop, db.products.update_one({"slug": slug}, {"$set": product}, upsert=True))
+    run(loop, db.orders.insert_one(order))
+    return path
 
 
 @pytest.fixture(scope="module")
@@ -214,6 +255,7 @@ def test_unpaid_then_paid_delivery_and_no_duplicates(lp, admin_headers, fake_str
     assert run(lp, call("GET", f"/api/orders/by-session/{sid}")).status_code == 404  # non payé : pas de livraison
     assert run(lp, db.orders.count_documents({"session_id": sid})) == 0
     state["paid"] = True
+    state["customer_name"] = "Benjamin Brou"
 
     async def burst():
         reqs = [call("GET", f"/api/orders/by-session/{sid}", headers=ip_headers(f"8.0.0.{i}")) for i in range(6)]
@@ -285,6 +327,175 @@ def test_existing_customer_name_is_not_replaced(lp, admin_headers, fake_stripe):
     assert response.status_code == 200
     assert response.json()["customer_name"] == "Jean-Pierre Martin"
     assert calls == [] and emails == []
+
+
+def test_zip_download_is_personalized_per_order_without_changing_original(lp, monkeypatch):
+    original = make_test_zip([
+        ("Budget-mensuel.xlsx", b"workbook-content"),
+        ("Guide-utilisateur.pdf", b"guide-content"),
+        ("annexes/notes.txt", b"notes-content"),
+    ])
+    original_hash = hashlib.sha256(original).hexdigest()
+    storage = {}
+    monkeypatch.setattr(server, "get_object", lambda path: (storage[path], "application/zip"))
+    benjamin_path = create_download(lp, "personalized-zip", "benjamin-token", "Budget-mensuel.zip", "Benjamin Brou")
+    alice_path = create_download(lp, "personalized-zip", "alice-token", "Budget-mensuel.zip", "  Alice   Doe  ")
+    create_download(lp, "personalized-zip", "legacy-personalized-token", "Budget-mensuel.zip")
+    assert benjamin_path == alice_path
+    storage[benjamin_path] = original
+
+    async def download_for_each_customer():
+        return await asyncio.gather(
+            call("GET", "/api/download/benjamin-token"),
+            call("GET", "/api/download/alice-token"),
+        )
+
+    benjamin, alice = run(lp, download_for_each_customer())
+    legacy = run(lp, call("GET", "/api/download/legacy-personalized-token"))
+
+    assert benjamin.status_code == alice.status_code == legacy.status_code == 200
+    assert benjamin.headers["content-disposition"] == alice.headers["content-disposition"] == \
+        'attachment; filename="Budget-mensuel.zip"'
+    benjamin_names, benjamin_files, _ = read_test_zip(benjamin.content)
+    alice_names, alice_files, _ = read_test_zip(alice.content)
+    assert "Budget-mensuel_Benjamin.xlsx" in benjamin_names
+    assert "Budget-mensuel_Alice.xlsx" in alice_names
+    assert "Budget-mensuel_Alice.xlsx" not in benjamin_names
+    assert "Budget-mensuel_Benjamin.xlsx" not in alice_names
+    assert legacy.content == original
+    for contents in (benjamin_files, alice_files):
+        assert contents["Guide-utilisateur.pdf"] == b"guide-content"
+        assert contents["annexes/notes.txt"] == b"notes-content"
+        assert next(value for name, value in contents.items() if name.endswith(".xlsx")) == b"workbook-content"
+    assert hashlib.sha256(storage[benjamin_path]).hexdigest() == original_hash
+    assert storage[benjamin_path] == original
+    assert run(lp, db.orders.find_one({"download_token": "benjamin-token"}))["download_count"] == 1
+    assert run(lp, db.orders.find_one({"download_token": "alice-token"}))["download_count"] == 1
+    assert run(lp, db.orders.find_one({"download_token": "legacy-personalized-token"}))["download_count"] == 1
+    stored_product = run(lp, db.products.find_one({"slug": "personalized-zip"}))
+    assert stored_product["download_storage_path"] == benjamin_path
+    assert stored_product["download_filename"] == "Budget-mensuel.zip"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Jean-Pierre Martin", "dossier/Budget-mensuel_Jean-Pierre.xlsx"),
+        ("  Alice   Doe  ", "dossier/Budget-mensuel_Alice.xlsx"),
+        ("Élodie Martin", "dossier/Budget-mensuel_Élodie.xlsx"),
+        ("Jean/.. Martin", "dossier/Budget-mensuel_Jean.xlsx"),
+    ],
+)
+def test_zip_personalization_preserves_subfolder_and_zip_metadata(name, expected):
+    original = make_test_zip([
+        ("readme.txt", b"readme"),
+        ("dossier/Budget-mensuel.xlsx", b"xlsx"),
+        ("guide.pdf", b"pdf"),
+    ], comment=b"archive comment")
+
+    personalized = server._personalize_zip_xlsx(original, name)
+
+    names, files, comment = read_test_zip(personalized)
+    assert names == ["readme.txt", expected, "guide.pdf"]
+    assert files["readme.txt"] == b"readme" and files["guide.pdf"] == b"pdf"
+    assert files[expected] == b"xlsx"
+    assert comment == b"archive comment"
+
+
+@pytest.mark.parametrize("customer_name", [None, "", "   ", "/<>:*?"])
+def test_zip_personalization_falls_back_when_customer_name_is_unusable(customer_name):
+    original = make_test_zip([("Budget-mensuel.xlsx", b"xlsx")])
+    assert server._personalize_zip_xlsx(original, customer_name) == original
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        make_test_zip([("guide.pdf", b"guide")]),
+        make_test_zip([("one.xlsx", b"one"), ("two.xlsx", b"two")]),
+        b"not a zip archive",
+    ],
+)
+def test_zip_personalization_falls_back_when_archive_cannot_be_safely_changed(original):
+    assert server._personalize_zip_xlsx(original, "Benjamin Brou") == original
+
+
+def test_zip_personalization_selects_budget_workbook_when_multiple_exist():
+    original = make_test_zip([
+        ("other.xlsx", b"other"),
+        ("Budget-mensuel.xlsx", b"target"),
+        ("guide.pdf", b"guide"),
+    ])
+
+    names, files, _ = read_test_zip(server._personalize_zip_xlsx(original, "Benjamin Brou"))
+
+    assert names == ["other.xlsx", "Budget-mensuel_Benjamin.xlsx", "guide.pdf"]
+    assert files["other.xlsx"] == b"other"
+    assert files["Budget-mensuel_Benjamin.xlsx"] == b"target"
+    assert files["guide.pdf"] == b"guide"
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "content_type"),
+    [
+        ("Budget-mensuel.xlsx", b"plain xlsx bytes", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("guide.pdf", b"plain PDF bytes", "application/pdf"),
+    ],
+)
+def test_non_zip_downloads_are_unchanged(lp, monkeypatch, filename, content, content_type):
+    token = f"plain-token-{uuid.uuid4().hex}"
+    create_download(lp, f"plain-{uuid.uuid4().hex}", token, filename, "Alice Doe")
+    monkeypatch.setattr(server, "get_object", lambda _: (content, content_type))
+
+    response = run(lp, call("GET", f"/api/download/{token}"))
+
+    assert response.status_code == 200 and response.content == content
+    assert response.headers["content-disposition"] == f'attachment; filename="{filename}"'
+
+
+def test_download_expiration_and_limit_guards_remain_unchanged(lp, monkeypatch):
+    content = make_test_zip([("Budget-mensuel.xlsx", b"xlsx")])
+    monkeypatch.setattr(server, "get_object", lambda _: (content, "application/zip"))
+    create_download(
+        lp, "expired-download", "expired-download-token", "expired.zip", "Benjamin",
+        expires_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    create_download(
+        lp, "limited-download", "limited-download-token", "limited.zip", "Benjamin",
+        count=25, limit=25,
+    )
+
+    expired = run(lp, call("GET", "/api/download/expired-download-token"))
+    limited = run(lp, call("GET", "/api/download/limited-download-token"))
+
+    assert expired.status_code == 410
+    assert limited.status_code == 429
+    assert run(lp, db.orders.find_one({"download_token": "expired-download-token"}))["download_count"] == 0
+    assert run(lp, db.orders.find_one({"download_token": "limited-download-token"}))["download_count"] == 25
+
+
+def test_invalid_zip_falls_back_and_storage_read_error_refunds_credit(lp, monkeypatch):
+    invalid_zip = b"readable object, but not a ZIP"
+    invalid_token = "invalid-zip-fallback-token"
+    create_download(lp, "invalid-zip-download", invalid_token, "invalid.zip", "Benjamin Brou")
+    monkeypatch.setattr(server, "get_object", lambda _: (invalid_zip, "application/zip"))
+
+    fallback = run(lp, call("GET", f"/api/download/{invalid_token}"))
+
+    assert fallback.status_code == 200 and fallback.content == invalid_zip
+    assert run(lp, db.orders.find_one({"download_token": invalid_token}))["download_count"] == 1
+
+    failed_token = "storage-read-error-token"
+    create_download(lp, "storage-read-error", failed_token, "storage-error.zip", "Benjamin Brou")
+
+    def fail_storage_read(_):
+        raise OSError("test storage read failure")
+
+    monkeypatch.setattr(server, "get_object", fail_storage_read)
+    failure = run(lp, call("GET", f"/api/download/{failed_token}"))
+
+    assert failure.status_code == 503
+    assert run(lp, db.orders.find_one({"download_token": failed_token}))["download_count"] == 0
 
 
 def test_stripe_error_is_controlled(lp, admin_headers, fake_stripe):

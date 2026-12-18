@@ -1,8 +1,12 @@
+import copy
+import io
 import os
 import re
 import uuid
 import logging
 import secrets
+import unicodedata
+import zipfile
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
@@ -956,6 +960,72 @@ async def stripe_webhook(request: Request):
 # --------------------------------------------------------------------------- #
 # Secure digital download
 # --------------------------------------------------------------------------- #
+def _safe_download_first_name(customer_name: Optional[str]) -> Optional[str]:
+    if not isinstance(customer_name, str) or not customer_name.strip():
+        return None
+    first_name = unicodedata.normalize("NFC", customer_name.split()[0])
+    first_name = "".join(
+        char for char in first_name
+        if unicodedata.category(char) != "Cc" and char not in '<>:"/\\|?*'
+    ).strip(" .")
+    return first_name or None
+
+
+def _personalize_zip_xlsx(data: bytes, customer_name: Optional[str]) -> bytes:
+    first_name = _safe_download_first_name(customer_name)
+    if not first_name:
+        logger.info("ZIP workbook personalization skipped: customer first name is unavailable or invalid")
+        return data
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as source:
+            infos = source.infolist()
+            workbooks = [
+                info for info in infos
+                if not info.is_dir() and info.filename.casefold().endswith(".xlsx")
+            ]
+            if len(workbooks) == 1:
+                target = workbooks[0]
+            elif len(workbooks) > 1:
+                named_targets = [
+                    info for info in workbooks
+                    if info.filename.rsplit("/", 1)[-1].casefold() == "budget-mensuel.xlsx"
+                ]
+                if len(named_targets) != 1:
+                    logger.warning("ZIP workbook personalization skipped: target workbook is ambiguous")
+                    return data
+                target = named_targets[0]
+            else:
+                logger.info("ZIP workbook personalization skipped: archive contains no .xlsx workbook")
+                return data
+
+            parent, separator, basename = target.filename.rpartition("/")
+            stem, extension = basename.rsplit(".", 1)
+            renamed_basename = f"{stem}_{first_name}.{extension}"
+            renamed_path = f"{parent}/{renamed_basename}" if separator else renamed_basename
+            if any(
+                info is not target and info.filename.casefold() == renamed_path.casefold()
+                for info in infos
+            ):
+                logger.warning("ZIP workbook personalization skipped: renamed path already exists")
+                return data
+
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w") as personalized:
+                personalized.comment = source.comment
+                for info in infos:
+                    copied_info = copy.copy(info)
+                    contents = source.read(info)
+                    if info is target:
+                        copied_info.filename = renamed_path
+                        copied_info.orig_filename = renamed_path
+                    personalized.writestr(copied_info, contents)
+            return output.getvalue()
+    except Exception as exc:
+        logger.warning("ZIP workbook personalization failed; returning original archive (%s)", type(exc).__name__)
+        return data
+
+
 @api.get("/download/{token}")
 async def download(token: str):
     order = await db.orders.find_one({"download_token": token}, {"_id": 0})
@@ -982,6 +1052,8 @@ async def download(token: str):
         await db.orders.update_one({"download_token": token}, {"$inc": {"download_count": -1}})
         raise HTTPException(503, "Téléchargement momentanément indisponible. Réessayez.")
     filename = product.get("download_filename", f"{product['slug']}.xlsx")
+    if isinstance(filename, str) and filename.lower().endswith(".zip"):
+        data = _personalize_zip_xlsx(data, order.get("customer_name"))
     return Response(content=data, media_type=ct, headers={
         "Content-Disposition": f'attachment; filename="{filename}"'
     })

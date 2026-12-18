@@ -88,6 +88,10 @@ Le fichier réel n'est pas exposé directement. Le backend associe à la command
 - une vérification du paiement ;
 - un état renouvelable pour l'administration.
 
+Pour un produit ZIP, le backend peut personnaliser en mémoire le nom d'un classeur `.xlsx`
+à partir du prénom conservé sur la commande. L'archive d'origine et le nom du ZIP téléchargé
+restent inchangés ; si le classeur cible est absent ou ambigu, le ZIP original est renvoyé.
+
 ## E-mails
 
 `emailer.py` fournit des fonctions de rendu et des garde-fous contre les liens dangereux, données sensibles et contenus de formulaire. Le fournisseur peut être Emergent ou Resend, selon les variables d'environnement.

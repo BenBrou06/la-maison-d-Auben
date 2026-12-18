@@ -4,6 +4,7 @@ import { CheckCircle2, Download, Loader2, XCircle, Mail } from "lucide-react";
 import { Seo } from "@/components/Seo";
 import { getPaymentStatus, getOrderBySession, API } from "@/lib/api";
 import { formatPrice } from "@/lib/i18n";
+import { extractFirstName } from "@/lib/customerName";
 
 const MAX_ATTEMPTS = 12;
 
@@ -13,6 +14,7 @@ export default function PaymentSuccess() {
   const [state, setState] = useState("checking"); // checking | paid | expired | error
   const [order, setOrder] = useState(null);
   const attempts = useRef(0);
+  const firstName = extractFirstName(order?.customer_name);
 
   useEffect(() => {
     if (!sessionId) { setState("error"); return; }
@@ -56,7 +58,11 @@ export default function PaymentSuccess() {
           {state === "paid" && order && (
             <div className="card-soft p-8 sm:p-10" data-testid="payment-success">
               <CheckCircle2 className="mx-auto h-16 w-16 text-[#3B6B4C]" />
-              <h1 className="mt-6 font-serif text-3xl font-bold text-[#1E3A2B]">Merci pour votre achat 🌿</h1>
+              <h1 className="mt-6 font-serif text-3xl font-bold text-[#1E3A2B]">
+                {firstName
+                  ? `Merci ${firstName} pour ton achat ! 🌿`
+                  : "Merci pour votre achat 🌿"}
+              </h1>
               <p className="mt-3 text-[#626D66]">Votre commande est confirmée. Vous pouvez télécharger votre produit dès maintenant.</p>
               <div className="mt-6 rounded-xl bg-[#EAF0EC] p-5 text-left">
                 <p className="font-serif text-lg text-[#1E3A2B]">{order.product_name}</p>

@@ -775,11 +775,37 @@ async def _send_owner_email(order: dict):
         await db.orders.update_one({"session_id": sid}, {"$set": {"owner_email_status": "failed"}})
 
 
+def _clean_customer_name(value) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    name = re.sub(r"\s+", " ", value).strip()
+    return name or None
+
+
 async def fulfill_order(session_id: str):
     """Crée la commande (idempotent) UNIQUEMENT si le paiement est réellement confirmé,
     puis déclenche les e-mails (envoi rejouable). Ne livre jamais sur un simple status=complete."""
     existing = await db.orders.find_one({"session_id": session_id}, {"_id": 0})
     if existing:
+        if not _clean_customer_name(existing.get("customer_name")):
+            try:
+                session = await run_in_threadpool(stripe.checkout.Session.retrieve, session_id)
+            except stripe.error.StripeError as exc:
+                logger.warning("Stripe customer name lookup failed for an existing order (%s)", type(exc).__name__)
+                session = None
+            if session and session.payment_status == "paid":
+                details = session.customer_details or {}
+                customer_name = _clean_customer_name(details.get("name"))
+                if customer_name:
+                    await db.orders.update_one(
+                        {"session_id": session_id, "$or": [
+                            {"customer_name": {"$exists": False}},
+                            {"customer_name": None},
+                            {"customer_name": ""},
+                            {"customer_name": {"$regex": r"^\s*$"}},
+                        ]},
+                        {"$set": {"customer_name": customer_name}},
+                    )
         # commande déjà créée : relancer uniquement les e-mails non aboutis (pas de doublon)
         await _send_customer_email(existing)
         await _send_owner_email(existing)
@@ -796,8 +822,10 @@ async def fulfill_order(session_id: str):
     slug = (tx or {}).get("product_slug") or (s.metadata or {}).get("product_slug", "")
     product = await db.products.find_one({"slug": slug}, {"_id": 0}) or {}
     email = None
+    customer_name = None
     if s.customer_details:
         email = s.customer_details.get("email")
+        customer_name = _clean_customer_name(s.customer_details.get("name"))
     token = secrets.token_urlsafe(32)
     order = {
         "id": str(uuid.uuid4()),
@@ -820,6 +848,8 @@ async def fulfill_order(session_id: str):
         "withdrawal_consent": (tx or {}).get("withdrawal_consent"),
         "created_at": now_iso(),
     }
+    if customer_name:
+        order["customer_name"] = customer_name
     # Idempotence : insertion atomique gardée par l'index unique session_id.
     try:
         res = await db.orders.update_one(
@@ -889,6 +919,7 @@ async def order_by_session(session_id: str, request: Request):
         "id": order["id"], "product_name": order["product_name"],
         "amount": order["amount"], "currency": order["currency"],
         "customer_email": order.get("customer_email"),
+        "customer_name": order.get("customer_name"),
         "download_token": order["download_token"], "email_sent": order.get("email_sent", False),
     }
 

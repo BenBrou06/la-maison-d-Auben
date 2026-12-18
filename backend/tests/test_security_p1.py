@@ -170,14 +170,15 @@ def test_email_filter_plain_text_rules():
 # ---------------------------------------------------------------- P1-02 A : sessions Stripe
 @pytest.fixture
 def fake_stripe(monkeypatch):
-    calls, state = [], {"paid": False, "fail": False}
+    calls, state = [], {"paid": False, "fail": False, "customer_name": None}
 
     def retrieve(sid, **kw):
         calls.append(sid)
         if state["fail"]:
             raise stripe.error.APIConnectionError("timeout")
         return NS(payment_status="paid" if state["paid"] else "unpaid", status="complete", amount_total=599,
-                  currency="eur", metadata={"product_slug": "p-sec"}, customer_details={"email": "buyer@example.com"})
+                  currency="eur", metadata={"product_slug": "p-sec"},
+                  customer_details={"email": "buyer@example.com", "name": state["customer_name"]})
     monkeypatch.setattr(stripe.checkout.Session, "retrieve", retrieve)
     emails = []
 
@@ -226,6 +227,64 @@ def test_unpaid_then_paid_delivery_and_no_duplicates(lp, admin_headers, fake_str
     before = len(calls)
     assert run(lp, call("GET", f"/api/orders/by-session/{sid}")).status_code == 200
     assert len(calls) == before  # commande existante : plus aucun appel Stripe
+
+
+def test_customer_name_is_normalized_and_returned(lp, admin_headers, fake_stripe):
+    _, state, emails = fake_stripe
+    state["paid"] = True
+    state["customer_name"] = "  Benjamin   Brou  "
+    run(lp, db.products.update_one({"slug": "p-sec"}, {"$set": {"slug": "p-sec", "name": "Produit test"}}, upsert=True))
+    sid = new_tx(lp)
+
+    response = run(lp, call("GET", f"/api/orders/by-session/{sid}"))
+
+    assert response.status_code == 200
+    assert response.json()["customer_name"] == "Benjamin Brou"
+    assert run(lp, db.orders.count_documents({"session_id": sid})) == 1
+    assert emails.count("buyer@example.com") == 1 and emails.count("owner@example.com") == 1
+    assert run(lp, call("GET", f"/api/orders/by-session/{sid}")).json()["customer_name"] == "Benjamin Brou"
+    assert run(lp, db.orders.count_documents({"session_id": sid})) == 1
+    assert emails.count("buyer@example.com") == 1 and emails.count("owner@example.com") == 1
+
+
+def test_legacy_order_is_enriched_without_duplicate_emails(lp, admin_headers, fake_stripe):
+    calls, state, emails = fake_stripe
+    state["paid"] = True
+    state["customer_name"] = "  Alice    Doe "
+    sid = new_tx(lp)
+    run(lp, db.orders.insert_one({
+        "id": str(uuid.uuid4()), "session_id": sid, "product_name": "Produit test",
+        "amount": 5.99, "currency": "eur", "download_token": "legacy-token",
+        "email_status": "sent", "email_sent": True,
+        "owner_email_status": "sent", "owner_notified": True,
+    }))
+
+    response = run(lp, call("GET", f"/api/orders/by-session/{sid}"))
+
+    assert response.status_code == 200
+    assert response.json()["customer_name"] == "Alice Doe"
+    assert run(lp, db.orders.count_documents({"session_id": sid})) == 1
+    assert emails == []
+    assert calls == [sid]
+
+
+def test_existing_customer_name_is_not_replaced(lp, admin_headers, fake_stripe):
+    calls, state, emails = fake_stripe
+    state["paid"] = True
+    state["customer_name"] = ""
+    sid = new_tx(lp)
+    run(lp, db.orders.insert_one({
+        "id": str(uuid.uuid4()), "session_id": sid, "customer_name": "Jean-Pierre Martin",
+        "product_name": "Produit test", "amount": 5.99, "currency": "eur",
+        "download_token": "existing-token", "email_status": "sent", "email_sent": True,
+        "owner_email_status": "sent", "owner_notified": True,
+    }))
+
+    response = run(lp, call("GET", f"/api/orders/by-session/{sid}"))
+
+    assert response.status_code == 200
+    assert response.json()["customer_name"] == "Jean-Pierre Martin"
+    assert calls == [] and emails == []
 
 
 def test_stripe_error_is_controlled(lp, admin_headers, fake_stripe):

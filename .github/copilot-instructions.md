@@ -1,0 +1,60 @@
+# Instructions Copilot — La Maison d'Auben
+
+## Toujours respecter
+
+- Ce dépôt contient un site e-commerce réel. Ne jamais exposer ou modifier les secrets, mots de passe, clés Stripe, clés MongoDB ou clés e-mail.
+- Ne jamais tester contre la production : utiliser Preview, des mocks ou une base isolée.
+- Préserver les règles Stripe : le montant payé vient du backend, jamais du frontend ou d'un champ client.
+- Préserver l'idempotence des commandes, téléchargements et e-mails.
+- Préserver les consentements newsletter et de renonciation au droit de rétractation.
+- Ne jamais remplacer un téléchargement sécurisé par une URL publique directe vers le stockage objet.
+- Ne pas faire de refactorisation large ou non demandée.
+
+## Documentation de référence
+
+- Vue générale : `README.md`
+- Architecture : `docs/ARCHITECTURE.md`
+- Frontend : `docs/FRONTEND.md`
+- Backend : `docs/BACKEND.md`
+- Règles métier : `docs/BUSINESS-RULES.md`
+- Développement : `docs/DEVELOPMENT.md`
+- Tests : `docs/TESTING.md`
+- Production : `PRODUCTION.md`
+- Carte des dossiers : `docs/FOLDER-MAP.md`
+
+## Architecture
+
+- Les appels HTTP frontend doivent passer par `frontend/src/lib/api.js` autant que possible.
+- Les routes React publiques sont déclarées dans `frontend/src/App.js`.
+- Le backend principal est FastAPI dans `backend/server.py` ; les domaines spécialisés possèdent des routers propres.
+- MongoDB est accessible via le module `backend/database.py`.
+- Les règles d'achat appartiennent à `backend/product_rules.py`.
+- Toute nouvelle valeur de produit issue du backend doit être vérifiée côté serveur avant checkout.
+
+## Modifications produit/paiement
+
+Avant de modifier un produit, un prix, un checkout ou un téléchargement :
+
+1. lire `docs/BUSINESS-RULES.md` ;
+2. vérifier les fonctions déjà existantes dans `product_rules.py`, `server.py`, `merch.py` et `download_renewal.py` ;
+3. vérifier les tests associés sous `backend/tests/` ;
+4. éviter les mises à jour de produits non partielles qui pourraient effacer les champs éditoriaux.
+
+## Administration
+
+- Utiliser les routes `/api/admin/...` existantes.
+- Préserver le JWT Bearer et `is_active_admin`.
+- Ne pas élargir silencieusement les permissions ou ajouter un second rôle administrateur.
+- Préserver les confirmations de suppression sensibles.
+
+## Tests
+
+- Lancer le test le plus petit couvrant la modification.
+- Ne pas lancer un test contre la production.
+- Pour les fichiers backend, suivre `backend/pytest.ini` : éviter les conflits de base preview avec `-n 2`.
+- Tester les webhooks, paiements et téléchargements uniquement avec les environnements test et données isolées.
+- Un changement documentation seul ne nécessite pas de build ou test sauf demande explicite.
+
+## Documentation
+
+Lorsqu'une nouvelle zone structurante ou règle apparaît, mettre à jour la cartographie correspondante dans `docs/` plutôt que seulement un commentaire local. Ne pas dupliquer les secrets ni les données réelles de production dans les fichiers Markdown.

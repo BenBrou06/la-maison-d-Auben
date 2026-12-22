@@ -1,5 +1,7 @@
 """Sélection des identifiants Stripe selon l'environnement, reconnu par PUBLIC_BASE_URL (jamais par STRIPE_MODE seul)."""
 
+from local_demo_config import local_demo_enabled, validate_local_demo
+
 PREVIEW_URL = "https://auben-preview-shop.preview.emergentagent.com"
 PRODUCTION_URL = "https://la-maison-dauben.com"
 LIVE_ACCOUNT_ID = "acct_1UHr1vA7WGaTzlxD"
@@ -12,6 +14,16 @@ def _fail(msg: str):
 
 
 def select_stripe_keys(env) -> dict:
+    if local_demo_enabled(env):
+        validate_local_demo(env)
+        return {
+            "environment": "local-demo",
+            "secret": "",
+            "publishable": "",
+            "webhook": "",
+            "source": "disabled",
+        }
+
     url = (env.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
     mode = (env.get("STRIPE_MODE") or "").strip().lower()
     if url == PREVIEW_URL:

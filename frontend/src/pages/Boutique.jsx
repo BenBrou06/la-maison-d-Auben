@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Search, SlidersHorizontal } from "lucide-react";
@@ -13,6 +13,7 @@ export default function Boutique() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
   const [sort, setSort] = useState("");
+  const revealedProducts = useRef(new Set());
   const activeCat = params.get("categorie") || "all";
   const c = useContent("shop");
 
@@ -122,7 +123,13 @@ export default function Boutique() {
         ) : (
           <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3" data-testid="shop-product-grid">
             {filtered.map((p, i) => (
-              <Reveal key={p.slug} delay={(i % 3) * 0.06}>
+              <Reveal
+                key={p.slug}
+                delay={[0, 0.04, 0.07, 0.1][i] || 0}
+                duration={0.2}
+                skipAnimation={revealedProducts.current.has(p.slug)}
+                onReveal={() => revealedProducts.current.add(p.slug)}
+              >
                 <ProductCard product={p} category={catMap[p.category_slug]} />
               </Reveal>
             ))}

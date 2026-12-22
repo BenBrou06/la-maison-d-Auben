@@ -8,6 +8,8 @@ from html import escape, unescape
 from html.parser import HTMLParser
 from urllib.parse import urlparse
 
+from local_demo_config import local_demo_enabled
+
 logger = logging.getLogger(__name__)
 
 EMAIL_BASE_URL = "https://integrations.emergentagent.com"
@@ -196,6 +198,8 @@ async def _send_resend(*, to: str, subject: str, html: str, reply_to: str = None
 async def send_email_result(*, to: str, subject: str, html: str, reply_to: str = None, contextual: bool = False,
                             idempotency_key: str = None) -> dict:
     """{"id"} si accepté, sinon {"kind": refused_local|refused|temporary, "error"}."""
+    if local_demo_enabled():
+        return {"id": None, "kind": "refused_local", "error": "E-mails désactivés en mode démo local."}
     try:
         _assert_safe_email(subject, html, contextual=contextual)
     except ValueError as e:

@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 import jwt as pyjwt
 
+from local_demo_config import local_demo_enabled, validate_local_demo
 from database import db
 from auth import hash_password, verify_password, create_access_token, get_current_admin, is_active_admin, get_jwt_secret, JWT_ALGORITHM
 from newsletter_admin import (router as newsletter_router, mark_interrupted_campaigns, has_valid_consent,
@@ -40,6 +41,10 @@ from storage import put_object, get_object, delete_object, init_storage, APP_NAM
 from emailer import send_email, order_confirmation_html, owner_sale_notification_html
 import seed_data
 
+LOCAL_DEMO_MODE = local_demo_enabled()
+if LOCAL_DEMO_MODE:
+    validate_local_demo()
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -50,7 +55,7 @@ STRIPE_MODE = (os.environ.get("STRIPE_MODE") or "test").strip().lower()
 STRIPE_WEBHOOK_SECRET = _STRIPE["webhook"]
 
 # Aucun fallback test : si la clé est absente, échec explicite (pas de mode Test silencieux).
-if not STRIPE_SECRET_KEY:
+if not STRIPE_SECRET_KEY and not LOCAL_DEMO_MODE:
     raise RuntimeError(
         "CONFIG ERROR: STRIPE_SECRET_KEY est absente. Configurez le secret Stripe côté serveur "
         "(variables d'environnement / Secrets). Aucun fallback vers une clé de test n'est autorisé."
@@ -60,19 +65,19 @@ _is_live_key = STRIPE_SECRET_KEY.startswith(("sk_live_", "rk_live_"))
 _is_test_key = STRIPE_SECRET_KEY.startswith(("sk_test_", "rk_test_"))
 
 # Cohérence mode <-> type de clé : empêche un déploiement "prod" de tourner en Test par erreur.
-if STRIPE_MODE == "live" and not _is_live_key:
+if not LOCAL_DEMO_MODE and STRIPE_MODE == "live" and not _is_live_key:
     raise RuntimeError(
         "CONFIG ERROR: STRIPE_MODE=live mais STRIPE_SECRET_KEY n'est pas une clé live "
         "(attendu sk_live_... ou rk_live_...). Refus de démarrer pour éviter un paiement en Test en production."
     )
-if STRIPE_MODE != "live" and _is_live_key and os.environ.get("STRIPE_ALLOW_LIVE", "").strip() != "1":
+if not LOCAL_DEMO_MODE and STRIPE_MODE != "live" and _is_live_key and os.environ.get("STRIPE_ALLOW_LIVE", "").strip() != "1":
     raise RuntimeError(
         "CONFIG ERROR: une clé Stripe LIVE est configurée alors que STRIPE_MODE != 'live'. "
         "Refus de démarrer pour éviter de vrais débits en environnement de test/preview. "
         "Passez STRIPE_MODE=live en production, ou utilisez une clé de test en preview "
         "(override volontaire : STRIPE_ALLOW_LIVE=1)."
     )
-if STRIPE_MODE == "live" and not STRIPE_WEBHOOK_SECRET:
+if not LOCAL_DEMO_MODE and STRIPE_MODE == "live" and not STRIPE_WEBHOOK_SECRET:
     raise RuntimeError(
         "CONFIG ERROR: STRIPE_MODE=live sans STRIPE_WEBHOOK_SECRET. "
         "Le webhook signé est le mécanisme principal de livraison en production : "
@@ -81,13 +86,17 @@ if STRIPE_MODE == "live" and not STRIPE_WEBHOOK_SECRET:
 
 # URL serveur de confiance (jamais fournie par le client) pour les URLs Stripe et les liens e-mail.
 PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/")
-if STRIPE_MODE == "live" and not PUBLIC_BASE_URL.startswith("https://"):
+if not LOCAL_DEMO_MODE and STRIPE_MODE == "live" and not PUBLIC_BASE_URL.startswith("https://"):
     raise RuntimeError("CONFIG ERROR: PUBLIC_BASE_URL (https) est requise en production.")
 
-stripe.api_key = STRIPE_SECRET_KEY
-# Délai réseau borné (connexion 10 s, réponse 20 s) : un Stripe lent ne bloque pas indéfiniment une requête.
-stripe.default_http_client = stripe.RequestsClient(timeout=(10, 20))
-if _STRIPE["environment"] == "production" and _STRIPE["source"] == "NEW_STRIPE_*":
+if LOCAL_DEMO_MODE:
+    stripe.api_key = None
+    logger.info("Stripe désactivé en mode démo local.")
+else:
+    stripe.api_key = STRIPE_SECRET_KEY
+    # Délai réseau borné (connexion 10 s, réponse 20 s) : un Stripe lent ne bloque pas indéfiniment une requête.
+    stripe.default_http_client = stripe.RequestsClient(timeout=(10, 20))
+if not LOCAL_DEMO_MODE and _STRIPE["environment"] == "production" and _STRIPE["source"] == "NEW_STRIPE_*":
     try:
         _acct = stripe.Account.retrieve().id
     except Exception as e:
@@ -96,10 +105,11 @@ if _STRIPE["environment"] == "production" and _STRIPE["source"] == "NEW_STRIPE_*
     if _acct and _acct != LIVE_ACCOUNT_ID:
         raise RuntimeError("CONFIG ERROR (Stripe) : NEW_STRIPE_SECRET_KEY appartient à un autre compte que celui attendu. Refus de démarrer.")
     logger.info("Stripe : compte LIVE %s", "vérifié" if _acct else "non vérifié")
-if _STRIPE["environment"] == "production" and _STRIPE["source"] == "STRIPE_*":
+if not LOCAL_DEMO_MODE and _STRIPE["environment"] == "production" and _STRIPE["source"] == "STRIPE_*":
     _pf = preflight_new_live(os.environ, STRIPE_WEBHOOK_SECRET, lambda k: stripe.Account.retrieve(api_key=k).id)
     logger.info("Contrôle NEW_STRIPE_* LIVE (lecture seule) | " + " | ".join(f"{k}={'oui' if v is True else 'non' if v is False else v}" for k, v in _pf.items()))
-logger.info("Stripe initialisé | env=%s | source=%s | mode=%s | cle=%s", _STRIPE["environment"], _STRIPE["source"], STRIPE_MODE, "live" if _is_live_key else ("test" if _is_test_key else "inconnue"))
+if not LOCAL_DEMO_MODE:
+    logger.info("Stripe initialisé | env=%s | source=%s | mode=%s | cle=%s", _STRIPE["environment"], _STRIPE["source"], STRIPE_MODE, "live" if _is_live_key else ("test" if _is_test_key else "inconnue"))
 
 DOWNLOAD_TTL_DAYS = 30
 DOWNLOAD_LIMIT = 25
@@ -900,6 +910,8 @@ def _stripe_check_allowed(session_id: str, every: float = 1.5) -> bool:
 
 @api.get("/payments/status/{session_id}")
 async def payment_status(session_id: str, request: Request):
+    if LOCAL_DEMO_MODE:
+        raise HTTPException(503, "Le statut de paiement est désactivé en mode démo local.")
     record = await _known_transaction(request, session_id, "payment-status", 60)
     if record.get("payment_status") != "paid" and record.get("status") != "failed" and _stripe_check_allowed(session_id):
         try:
@@ -915,6 +927,8 @@ async def payment_status(session_id: str, request: Request):
 
 @api.get("/orders/by-session/{session_id}")
 async def order_by_session(session_id: str, request: Request):
+    if LOCAL_DEMO_MODE:
+        raise HTTPException(503, "Les commandes sont désactivées en mode démo local.")
     await _known_transaction(request, session_id, "order-session", 30)
     order = await fulfill_order(session_id)
     if not order:
@@ -1028,6 +1042,8 @@ def _personalize_zip_xlsx(data: bytes, customer_name: Optional[str]) -> bytes:
 
 @api.get("/download/{token}")
 async def download(token: str):
+    if LOCAL_DEMO_MODE:
+        raise HTTPException(503, "Les téléchargements sont désactivés en mode démo local.")
     order = await db.orders.find_one({"download_token": token}, {"_id": 0})
     if not order:
         raise HTTPException(404, "Lien de téléchargement invalide")
@@ -1061,6 +1077,8 @@ async def download(token: str):
 
 @api.get("/download-info/{token}")
 async def download_info(token: str):
+    if LOCAL_DEMO_MODE:
+        raise HTTPException(503, "Les téléchargements sont désactivés en mode démo local.")
     order = await db.orders.find_one({"download_token": token}, {"_id": 0})
     if not order:
         raise HTTPException(404, "Lien invalide")
@@ -1465,6 +1483,13 @@ async def seed():
 
 @app.on_event("startup")
 async def startup():
+    if LOCAL_DEMO_MODE:
+        from local_demo_seed import seed_local_demo
+
+        await seed_local_demo(db)
+        logger.info("Données de démonstration locales prêtes ; services externes et écritures désactivés.")
+        return
+
     try:
         init_storage()
     except Exception as e:
@@ -1511,6 +1536,17 @@ app.include_router(api)
 app.include_router(merch_router)
 app.include_router(reviews_router)
 app.add_middleware(RequestGuard, get_secret=get_jwt_secret, algorithm=JWT_ALGORITHM)
+
+
+@app.middleware("http")
+async def local_demo_guard(request: Request, call_next):
+    if LOCAL_DEMO_MODE and request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/admin/") or request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Cette action est désactivée en mode démo local."},
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")

@@ -2,6 +2,8 @@ import os
 import logging
 import requests
 
+from local_demo_config import LocalDemoIntegrationDisabled, local_demo_enabled
+
 logger = logging.getLogger(__name__)
 
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
@@ -14,6 +16,8 @@ _storage_key = None
 
 def init_storage(force: bool = False):
     global _storage_key
+    if local_demo_enabled():
+        raise LocalDemoIntegrationDisabled("Le stockage objet est désactivé en mode démo local.")
     if _storage_key and not force:
         return _storage_key
     resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
@@ -23,6 +27,8 @@ def init_storage(force: bool = False):
 
 
 def put_object(path: str, data: bytes, content_type: str) -> dict:
+    if local_demo_enabled():
+        raise LocalDemoIntegrationDisabled("Le stockage objet est désactivé en mode démo local.")
     key = init_storage()
     resp = requests.put(
         f"{STORAGE_URL}/objects/{path}",
@@ -43,6 +49,8 @@ def put_object(path: str, data: bytes, content_type: str) -> dict:
 
 
 def delete_object(path: str):
+    if local_demo_enabled():
+        raise LocalDemoIntegrationDisabled("Le stockage objet est désactivé en mode démo local.")
     key = init_storage()
     resp = requests.delete(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
     if resp.status_code in (404, 405):
@@ -52,6 +60,8 @@ def delete_object(path: str):
 
 
 def get_object(path: str):
+    if local_demo_enabled():
+        raise LocalDemoIntegrationDisabled("Le stockage objet est désactivé en mode démo local.")
     key = init_storage()
     resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
     if resp.status_code == 404:

@@ -1,22 +1,95 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useLayoutEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useReducedMotion } from "framer-motion";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { Screenshot } from "@/components/Screenshot";
 import { Icon } from "@/components/Icon";
 import { t } from "@/lib/i18n";
 import { PriceTag } from "@/components/PriceTag";
-import { mediaUrl } from "@/lib/api";
+import { getProduct, mediaUrl } from "@/lib/api";
+import {
+  completeProductViewTransitionCommit,
+  navigateWithProductViewTransition,
+} from "@/lib/productViewTransition";
 
 export const ProductCard = ({ product, category }) => {
   const coming = !product.purchasable;
   const img = product.main_image ? mediaUrl(product.main_image) : "";
+  const productPath = `/boutique/${product.slug}`;
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const reduceMotion = useReducedMotion();
+  const [loadedImage, setLoadedImage] = useState("");
+  const [detailReady, setDetailReady] = useState(() => Boolean(queryClient.getQueryData(["product", product.slug])));
+  const canUseViewTransition = typeof document !== "undefined"
+    && typeof document.startViewTransition === "function"
+    && reduceMotion !== true;
+  const viewTransitionReady = canUseViewTransition && detailReady && loadedImage === img && Boolean(img);
+  const sharedImageName = viewTransitionReady
+    ? `product-image-${product.slug}`
+    : undefined;
+
+  useLayoutEffect(() => {
+    if (location.state?.sharedProductSlug === product.slug) {
+      completeProductViewTransitionCommit(product.slug, "card");
+    }
+  }, [location.state, product.slug]);
+
+  const prefetchDetail = () => {
+    const queryKey = ["product", product.slug];
+    if (queryClient.getQueryData(queryKey)) {
+      setDetailReady(true);
+      return;
+    }
+    queryClient.prefetchQuery({
+      queryKey,
+      queryFn: () => getProduct(product.slug),
+    }).then(() => setDetailReady(Boolean(queryClient.getQueryData(queryKey))));
+  };
+
+  const handleProductClick = (event) => {
+    if (!viewTransitionReady || event.defaultPrevented || event.button !== 0 || event.detail === 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      || event.currentTarget.target && event.currentTarget.target !== "_self") {
+      return;
+    }
+
+    event.preventDefault();
+    navigateWithProductViewTransition({
+      navigate,
+      to: productPath,
+      state: { sharedProductSlug: product.slug },
+      slug: product.slug,
+      destination: "detail",
+    });
+  };
+
+  const productLinkProps = {
+    to: productPath,
+    onMouseEnter: prefetchDetail,
+    onFocus: prefetchDetail,
+    onClick: handleProductClick,
+  };
+
   return (
-    <div
+    <Link
+      {...productLinkProps}
+      aria-label={`Voir la fiche de ${product.name}`}
       data-testid={`product-card-${product.slug}`}
-      className="group card-soft flex flex-col overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_-18px_rgba(30,58,43,0.28)]"
+      className="group card-soft flex flex-col overflow-hidden transition-[transform,box-shadow] duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_-18px_rgba(30,58,43,0.28)]"
     >
       <div className="relative p-3">
-        <Screenshot url={img} caption={product.name} icon={category?.icon || "Sparkles"} ratio="aspect-[16/11]" />
+        <Screenshot
+          url={img}
+          caption={product.name}
+          icon={category?.icon || "Sparkles"}
+          ratio="aspect-[16/11]"
+          viewTransitionName={sharedImageName}
+          onImageLoad={() => setLoadedImage(img)}
+          onImageError={() => setLoadedImage("")}
+        />
         <div className="absolute left-5 top-5 flex gap-2">
           {product.pricing?.active && !coming && (
             <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-[#1E3A2B]" data-testid={`product-card-promo-${product.slug}`}>Promotion {product.pricing.label}</span>
@@ -25,7 +98,7 @@ export const ProductCard = ({ product, category }) => {
             <span className="rounded-full bg-[#1E3A2B] px-3 py-1 text-xs font-semibold text-[#FAF8F5]">{product.badge}</span>
           )}
           {coming && (
-            <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-white">{t("badge.coming_soon")}</span>
+            <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-[#1E3A2B]">{t("badge.coming_soon")}</span>
           )}
         </div>
       </div>
@@ -39,30 +112,21 @@ export const ProductCard = ({ product, category }) => {
         <p className="mt-2 flex-1 text-sm leading-relaxed text-[#626D66]">{product.short_description}</p>
         <div className="mt-5 flex items-center justify-between">
           {coming ? (
-            <span className="text-sm font-medium text-[#87A987]">Bientôt</span>
+            <span className="text-sm font-medium text-[#3B6B4C]">Bientôt</span>
           ) : (
             <PriceTag product={product} size="sm" testid={`product-card-price-${product.slug}`} />
           )}
-          {coming ? (
-            <Link
-              to={`/boutique/${product.slug}`}
-              data-testid={`product-cta-${product.slug}`}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#F2EDE4] px-4 py-2.5 text-sm font-medium text-[#87A987] transition-all duration-200 hover:bg-[#1E3A2B] hover:text-[#FAF8F5]"
-            >
-              En savoir plus <ArrowRight className="h-4 w-4" />
-            </Link>
-          ) : (
-            <Link
-              to={`/boutique/${product.slug}`}
-              data-testid={`product-cta-${product.slug}`}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAF0EC] px-4 py-2.5 text-sm font-medium text-[#1E3A2B] transition-all duration-200 hover:bg-[#1E3A2B] hover:text-[#FAF8F5]"
-            >
-              {t("cta.discover")} <ArrowRight className="h-4 w-4" />
-            </Link>
-          )}
+          <span
+            data-testid={`product-cta-${product.slug}`}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors duration-200 hover:bg-[#1E3A2B] hover:text-[#FAF8F5] ${
+              coming ? "bg-[#F2EDE4] text-[#3B6B4C]" : "bg-[#EAF0EC] text-[#1E3A2B]"
+            }`}
+          >
+            {coming ? "En savoir plus" : t("cta.discover")} <ArrowRight className="h-4 w-4" />
+          </span>
         </div>
       </div>
-    </div>
+    </Link>
   );
 };
 

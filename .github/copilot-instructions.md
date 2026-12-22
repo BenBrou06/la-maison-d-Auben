@@ -10,6 +10,14 @@
 - Ne jamais remplacer un téléchargement sécurisé par une URL publique directe vers le stockage objet.
 - Ne pas faire de refactorisation large ou non demandée.
 
+## Utilisation de Stripe MCP
+
+- Utiliser exclusivement un contexte Stripe Test (`livemode=false`) pour tout développement ou test.
+- Les contextes Stripe Live sont strictement réservés aux diagnostics et analyses en lecture seule. Ne jamais y créer, modifier ou supprimer de ressource, ni lancer d'opération financière.
+- Avant toute interaction Stripe, vérifier le contexte et son mode avec l'outil de liste des comptes; ne jamais supposer qu'un contexte Test est sélectionné.
+- Ne jamais modifier les autorisations OAuth ni la configuration MCP. Respecter les permissions réellement accordées et signaler toute impossibilité de confirmer leur portée.
+- Ne jamais exposer de secrets Stripe dans les fichiers, journaux ou rapports.
+
 ## Documentation de référence
 
 - Vue générale : `README.md`

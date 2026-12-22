@@ -60,18 +60,64 @@ function Thumbs({ media, selected, onPick }) {
 
 function Lightbox({ media, index, onClose, onMove }) {
   const m = media[index];
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
   useEffect(() => {
+    closeRef.current?.focus();
+    const appRoot = document.getElementById("root");
+    const previousInert = appRoot?.inert;
+    const previousAriaHidden = appRoot?.getAttribute("aria-hidden");
+    if (appRoot) {
+      appRoot.inert = true;
+      appRoot.setAttribute("aria-hidden", "true");
+    }
     const onKey = (e) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft") onMove(-1);
-      if (e.key === "ArrowRight") onMove(1);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        onMove(-1);
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        onMove(1);
+        return;
+      }
+      if (e.key !== "Tab" || !dialogRef.current) return;
+
+      const focusable = [...dialogRef.current.querySelectorAll("button:not([disabled])")];
+      if (!focusable.length) {
+        e.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialogRef.current.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialogRef.current.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (appRoot) {
+        appRoot.inert = previousInert;
+        if (previousAriaHidden === null) appRoot.removeAttribute("aria-hidden");
+        else appRoot.setAttribute("aria-hidden", previousAriaHidden);
+      }
+    };
   }, [onClose, onMove]);
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#14271C]/90 p-4 backdrop-blur-md" onClick={onClose} role="dialog" aria-modal="true" aria-label={m.caption || "Aperçu agrandi"} data-testid="lightbox">
-      <button autoFocus type="button" className="absolute right-5 top-5 text-white/80 hover:text-white" onClick={onClose} aria-label="Fermer" data-testid="lightbox-close-btn"><X className="h-8 w-8" /></button>
+    <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-[80] flex items-center justify-center bg-[#14271C]/90 p-4 backdrop-blur-md" onClick={onClose} role="dialog" aria-modal="true" aria-label={m.caption || "Aperçu agrandi"} data-testid="lightbox">
+      <button ref={closeRef} type="button" className="absolute right-5 top-5 text-white/80 hover:text-white" onClick={onClose} aria-label="Fermer" data-testid="lightbox-close-btn"><X className="h-8 w-8" /></button>
       {media.length > 1 && <Arrow dir="prev" light testid="lightbox-prev-btn" onClick={(e) => { e.stopPropagation(); onMove(-1); }} />}
       <figure className="flex max-h-full max-w-[min(96vw,1600px)] flex-col items-center" onClick={(e) => e.stopPropagation()} data-testid="lightbox-content">
         <img src={srcOf(m)} alt={m.caption || "Capture du produit"} className="max-h-[84vh] w-auto max-w-full rounded-lg bg-white object-contain shadow-[0_30px_80px_-20px_rgba(0,0,0,0.6)]" data-testid="lightbox-image" />
@@ -82,10 +128,12 @@ function Lightbox({ media, index, onClose, onMove }) {
   );
 }
 
-export const MediaCarousel = ({ media }) => {
+export const MediaCarousel = ({ media, sharedElementName }) => {
   const [emblaRef, embla] = useEmblaCarousel({ loop: media.length > 1, align: "center" });
   const [selected, setSelected] = useState(0);
   const [zoom, setZoom] = useState(null);
+  const zoomTriggerRef = useRef(null);
+  const wasZoomedRef = useRef(false);
   useEffect(() => {
     if (!embla) return undefined;
     const on = () => setSelected(embla.selectedScrollSnap());
@@ -94,10 +142,21 @@ export const MediaCarousel = ({ media }) => {
     return () => { embla.off("select", on); embla.off("reInit", on); };
   }, [embla]);
   const images = media.filter((m) => !isVideo(m));
-  const open = (i) => setZoom(images.indexOf(media[i]));
+  const open = (i) => {
+    zoomTriggerRef.current = document.activeElement;
+    setZoom(images.indexOf(media[i]));
+  };
   const moveZoom = useCallback((d) => setZoom((z) => (z + d + images.length) % images.length), [images.length]);
   const close = useCallback(() => setZoom(null), []);
   const current = media[selected] || media[0];
+  useEffect(() => {
+    if (zoom !== null) {
+      wasZoomedRef.current = true;
+    } else if (wasZoomedRef.current) {
+      wasZoomedRef.current = false;
+      if (zoomTriggerRef.current?.isConnected) zoomTriggerRef.current.focus();
+    }
+  }, [zoom]);
 
   return (
     <div data-testid="media-carousel">
@@ -106,7 +165,10 @@ export const MediaCarousel = ({ media }) => {
           <div className="flex touch-pan-y">
             {media.map((m, i) => (
               <div key={m.key || i} className="min-w-0 flex-[0_0_100%]" aria-roledescription="diapositive" aria-label={`${i + 1} sur ${media.length}`}>
-                <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-[#F4F1EB] to-[#EAF0EC]">
+                <div
+                  className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-[#F4F1EB] to-[#EAF0EC]"
+                  style={m.key === "main" && sharedElementName ? { viewTransitionName: sharedElementName } : undefined}
+                >
                   <Slide m={m} i={i} active={i === selected} onOpen={open} />
                 </div>
               </div>

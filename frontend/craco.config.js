@@ -104,6 +104,21 @@ let webpackConfig = {
       },
     },
   },
+  jest: {
+    configure: (jestConfig) => ({
+      ...jestConfig,
+      moduleNameMapper: {
+        ...jestConfig.moduleNameMapper,
+        "^@/(.*)$": "<rootDir>/src/$1",
+        "^react-router-dom$": require.resolve("react-router-dom"),
+        "^react-router/dom$": require.resolve("react-router/dom"),
+      },
+      setupFiles: [
+        ...(jestConfig.setupFiles || []),
+        "<rootDir>/src/jestPolyfills.js",
+      ],
+    }),
+  },
   webpack: {
     alias: {
       '@': path.resolve(__dirname, 'src'),

@@ -20,6 +20,7 @@ const strings = {
     "badge.coming_soon": "Bientôt disponible",
     "price.from": "à partir de",
     "footer.tagline": "L'aubaine pour mieux s'organiser.",
+    "newsletter.title": "Recevez nos nouveaux outils et ressources gratuitement.",
     "newsletter.cta": "Je m'inscris",
     "newsletter.placeholder": "votre@email.fr",
     "newsletter.consent": "J'accepte de recevoir la newsletter et j'ai lu la politique de confidentialité.",

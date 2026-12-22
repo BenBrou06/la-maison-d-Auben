@@ -83,7 +83,7 @@ export default function PaymentSuccess() {
                     : `Votre lien reste accessible sur cette page.`}
                 </p>
               )}
-              <p className="mt-6 text-xs text-[#87A987]">Conservez le lien reçu par e-mail : il vous permet de retélécharger votre fichier.</p>
+              <p className="mt-6 text-xs text-[#3B6B4C]">Conservez le lien reçu par e-mail : il vous permet de retélécharger votre fichier.</p>
             </div>
           )}
 

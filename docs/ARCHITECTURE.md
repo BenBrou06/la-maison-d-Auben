@@ -92,3 +92,7 @@ Le webhook signé reste la livraison principale. Le polling frontend est un méc
 Au démarrage, FastAPI initialise les index MongoDB, seed les données si nécessaire, initialise le stockage, vérifie le catalogue Stripe et récupère certaines tâches interrompues.
 
 Une instance unique est supposée pour le fonctionnement actuel du rate limiting in-memory. Une hausse du nombre de workers ou d'instances nécessiterait de déplacer ce garde-fou dans MongoDB ou Redis.
+
+### Mode d'audit visuel local
+
+`backend/local_demo.py` est un lanceur distinct de l'exécution standard. Il valide une connexion MongoDB loopback et la base `auben_visual_audit` avant d'importer l'application, puis lie FastAPI à `127.0.0.1:8765`. Dans ce mode, `local_demo_seed.py` n'insère que des données fictives, et le démarrage standard (seed réel, stockage, tâches d'e-mail et contrôle Stripe) est contourné. Un garde-fou HTTP bloque les écritures et les routes admin; les routes de paiement, commande et téléchargement sont indisponibles. Les adapters stockage et e-mail refusent également toute tentative de sortie réseau.

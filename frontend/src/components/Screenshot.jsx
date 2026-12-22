@@ -4,11 +4,31 @@ import { ImageOff } from "lucide-react";
 
 // Cadre placeholder ÉLÉGANT et clairement identifié pour les vraies captures Excel.
 // Remplaçable facilement : dès qu'une image (url) est fournie, elle s'affiche.
-export const Screenshot = ({ url, caption, icon = "BarChart3", className = "", ratio = "aspect-[16/10]", note = "Capture à venir" }) => {
+export const Screenshot = ({
+  url,
+  caption,
+  icon = "BarChart3",
+  className = "",
+  ratio = "aspect-[16/10]",
+  note = "Capture à venir",
+  viewTransitionName,
+  onImageLoad,
+  onImageError,
+}) => {
   return (
-    <div className={`relative overflow-hidden rounded-xl border border-[#E2DDD5] bg-white ${ratio} ${className}`}>
+    <div
+      className={`relative overflow-hidden rounded-xl border border-[#E2DDD5] bg-white ${ratio} ${className}`}
+      style={viewTransitionName ? { viewTransitionName } : undefined}
+    >
       {url ? (
-        <img src={url} alt={caption || "Capture du produit"} loading="lazy" className="h-full w-full object-cover" />
+        <img
+          src={url}
+          alt={caption || "Capture du produit"}
+          loading="lazy"
+          onLoad={onImageLoad}
+          onError={onImageError}
+          className="h-full w-full object-cover"
+        />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-[#EAF0EC] to-[#F2EDE4] p-6 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/70 text-[#3B6B4C]">
@@ -17,7 +37,7 @@ export const Screenshot = ({ url, caption, icon = "BarChart3", className = "", r
           <div>
             <p className="font-serif text-lg text-[#1E3A2B]">{caption || "Aperçu"}</p>
             {note && (
-              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-[#87A987]">
+              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-[#3B6B4C]">
                 <ImageOff className="h-3.5 w-3.5" /> {note}
               </p>
             )}

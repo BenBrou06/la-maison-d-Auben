@@ -85,7 +85,7 @@ export const Footer = () => {
       <div className="border-t border-[#E2DDD5]/70">
         <div className="container-app flex flex-col items-center justify-between gap-3 py-6 sm:flex-row">
           <p className="text-xs text-[#626D66]">© {new Date().getFullYear()} {c.copyright}</p>
-          <p className="text-xs italic text-[#87A987]">{c.slogan}</p>
+          <p className="text-xs italic text-[#3B6B4C]">{c.slogan}</p>
         </div>
       </div>
     </footer>

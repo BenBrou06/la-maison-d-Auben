@@ -52,7 +52,7 @@ export default function Article() {
             <span>·</span>
             <span>{date}</span>
             <span>·</span>
-            <span className="inline-flex items-center gap-1 text-[#87A987]"><Clock className="h-3 w-3" /> {article.read_time} min</span>
+            <span className="inline-flex items-center gap-1 text-[#3B6B4C]"><Clock className="h-3 w-3" /> {article.read_time} min</span>
           </div>
           <h1 className="mt-4 font-serif text-4xl font-bold leading-tight text-[#1E3A2B] sm:text-5xl">{article.title}</h1>
         </Reveal>

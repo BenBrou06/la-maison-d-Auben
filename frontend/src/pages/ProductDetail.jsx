@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import React, { useLayoutEffect, useState } from "react";
+import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useReducedMotion } from "framer-motion";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { Seo } from "@/components/Seo";
@@ -18,16 +19,29 @@ import { t } from "@/lib/i18n";
 import { useContent } from "@/lib/content";
 import { WITHDRAWAL_CONSENT_VERSION, SITE_URL, absUrl } from "@/lib/site";
 import { WithdrawalConsent } from "@/components/WithdrawalConsent";
+import {
+  completeProductViewTransitionCommit,
+  navigateWithProductViewTransition,
+} from "@/lib/productViewTransition";
 
 export default function ProductDetail() {
   const { slug } = useParams();
   const [buying, setBuying] = useState(false);
   const [waiver, setWaiver] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
   const avis = useContent("avis");
+  const reduceMotion = useReducedMotion();
 
   const { data: product, isLoading, isError } = useQuery({ queryKey: ["product", slug], queryFn: () => getProduct(slug) });
   const { data: categories = [] } = useQuery({ queryKey: ["categories"], queryFn: getCategories });
   const category = categories.find((c) => c.slug === product?.category_slug);
+
+  useLayoutEffect(() => {
+    if (location.state?.sharedProductSlug === slug && product?.main_image) {
+      completeProductViewTransitionCommit(slug, "detail");
+    }
+  }, [location.state, product?.main_image, slug]);
 
   const buy = async () => {
     if (!waiver) return;
@@ -58,6 +72,29 @@ export default function ProductDetail() {
   if (isError || !product) return <div className="container-app py-24 text-center text-[#626D66]">Produit introuvable.</div>;
 
   const coming = !product.purchasable;
+  const canUseViewTransition = typeof document !== "undefined"
+    && typeof document.startViewTransition === "function"
+    && reduceMotion !== true
+    && Boolean(product.main_image);
+  const sharedImageName = canUseViewTransition ? `product-image-${product.slug}` : undefined;
+  const enteringFromProductCard = location.state?.sharedProductSlug === product.slug;
+
+  const handleBackClick = (event) => {
+    if (!canUseViewTransition || event.defaultPrevented || event.button !== 0 || event.detail === 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      || event.currentTarget.target && event.currentTarget.target !== "_self") {
+      return;
+    }
+
+    event.preventDefault();
+    navigateWithProductViewTransition({
+      navigate,
+      to: "/boutique",
+      state: { sharedProductSlug: slug },
+      slug,
+      destination: "card",
+    });
+  };
   const media = playableMedia([
     ...(product.main_image ? [{ key: "main", type: "image", storage_path: product.main_image, caption: "" }] : []),
     ...(product.gallery || []),
@@ -88,16 +125,16 @@ export default function ProductDetail() {
       />
 
       <div className="container-app pt-6">
-        <Link to="/boutique" className="inline-flex items-center gap-1.5 text-sm text-[#626D66] hover:text-[#1E3A2B]" data-testid="back-to-shop">
+        <Link to="/boutique" onClick={handleBackClick} className="inline-flex items-center gap-1.5 text-sm text-[#626D66] hover:text-[#1E3A2B]" data-testid="back-to-shop">
           <ArrowLeft className="h-4 w-4" /> Retour à la boutique
         </Link>
       </div>
 
       {/* HERO PRODUIT : visuels + décision d'achat */}
       <section className="container-app grid items-start gap-10 py-8 lg:grid-cols-[1.15fr_1fr] lg:gap-14 lg:py-12">
-        <Reveal className="min-w-0 lg:sticky lg:top-24">
-          {media.length ? <MediaCarousel media={media} /> : <HeroVisual url="" caption={product.name} note={coming ? undefined : ""} />}
-          {media.length > 1 && <p className="mt-3 text-center text-xs text-[#87A987]" data-testid="gallery-hint">Découvrez les différentes vues de votre outil.</p>}
+        <Reveal className="min-w-0 lg:sticky lg:top-24" skipAnimation={Boolean(sharedImageName && enteringFromProductCard)}>
+          {media.length ? <MediaCarousel media={media} sharedElementName={sharedImageName} /> : <HeroVisual url="" caption={product.name} note={coming ? undefined : ""} />}
+          {media.length > 1 && <p className="mt-3 text-center text-xs text-[#3B6B4C]" data-testid="gallery-hint">Découvrez les différentes vues de votre outil.</p>}
         </Reveal>
         <Reveal delay={0.1} className="min-w-0">
           {category && (
@@ -111,8 +148,8 @@ export default function ProductDetail() {
             <>
               <div className="mt-7">
                 <PriceTag product={product} size="lg" testid="product-price" />
-                <p className="mt-1.5 text-sm text-[#87A987]">Paiement unique · Téléchargement immédiat</p>
-                {promoEnds(product) && <p className="mt-1 text-xs font-medium text-[#A9772F]" data-testid="promo-ends">{promoEnds(product)}</p>}
+                <p className="mt-1.5 text-sm text-[#3B6B4C]">Paiement unique · Téléchargement immédiat</p>
+                {promoEnds(product) && <p className="mt-1 text-xs font-medium text-[#7A5520]" data-testid="promo-ends">{promoEnds(product)}</p>}
               </div>
               <KeyFacts product={product} />
               <WithdrawalConsent id="withdrawal-consent" checked={waiver} onChange={setWaiver} />
@@ -129,7 +166,7 @@ export default function ProductDetail() {
             </>
           ) : (
             <div className="mt-8 rounded-2xl bg-[#F2EDE4] p-6">
-              <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-white">Bientôt disponible</span>
+              <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-[#1E3A2B]">Bientôt disponible</span>
               <p className="mt-3 text-[#2C332E]">Ce produit arrive bientôt dans la Maison. Inscrivez-vous à la newsletter pour être prévenu·e en premier.</p>
             </div>
           )}
@@ -184,7 +221,7 @@ export default function ProductDetail() {
             </section>
           )}
 
-          <div className="bg-[#FAF8F5]"><BeforeYouBuy product={product} /></div>
+          <div className="bg-[#FAF8F5]"><BeforeYouBuy product={product} purchasable={!coming} /></div>
 
           <Testimonials place="product" product={product.slug} cta={{ to: `/donner-mon-avis?produit=${product.slug}`, label: avis.product_link }} />
 
@@ -223,7 +260,7 @@ export default function ProductDetail() {
                       <Link
                         to="/"
                         data-testid="coming-soon-cta-final"
-                        className="mt-7 inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4A359] px-8 py-4 text-lg font-medium text-[#1E3A2B] transition-all hover:brightness-105 active:scale-[0.99]"
+                        className="mt-7 inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4A359] px-8 py-4 text-lg font-medium text-[#1E3A2B] transition-[filter,transform] duration-200 hover:brightness-105 active:scale-[0.99]"
                       >
                         Être prévenu·e <ArrowRight className="h-5 w-5" />
                       </Link>
@@ -239,7 +276,7 @@ export default function ProductDetail() {
                         disabled={buying || !waiver}
                         aria-describedby="withdrawal-consent-final"
                         data-testid="buy-now-btn-final"
-                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4A359] px-8 py-4 text-lg font-medium text-[#1E3A2B] transition-all hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#D4A359] px-8 py-4 text-lg font-medium text-[#1E3A2B] transition-[filter,transform] duration-200 hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {buying ? t("cta.buy_processing") : <>{t("cta.buy")} <ArrowRight className="h-5 w-5" /></>}
                       </button>

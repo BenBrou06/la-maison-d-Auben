@@ -124,7 +124,7 @@ export default function Home() {
               <div className="mt-8 flex items-center gap-5">
                 {featured.purchasable
                   ? <PriceTag product={featured} size="md" testid="home-featured-price" />
-                  : <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-white" data-testid="featured-coming-soon">{t("badge.coming_soon")}</span>}
+                  : <span className="rounded-full bg-[#D4A359] px-3 py-1 text-xs font-semibold text-[#1E3A2B]" data-testid="featured-coming-soon">{t("badge.coming_soon")}</span>}
                 <Link
                   to={`/boutique/${featured.slug}`}
                   data-testid="featured-cta"

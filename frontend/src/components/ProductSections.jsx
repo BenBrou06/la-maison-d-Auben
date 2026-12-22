@@ -12,8 +12,11 @@ export const formatOf = (p) => {
   return FORMATS[ext] || "";
 };
 
-export const accessOf = (p) => p.practical?.access
-  || `Lien de téléchargement affiché après le paiement et envoyé par e-mail, valable ${p.download_terms?.days ?? 30} jours (${p.download_terms?.limit ?? 25} téléchargements).`;
+export const accessOf = (p) => {
+  if (p.purchasable === false) return "";
+  return p.practical?.access
+    || `Lien de téléchargement affiché après le paiement et envoyé par e-mail, valable ${p.download_terms?.days ?? 30} jours (${p.download_terms?.limit ?? 25} téléchargements).`;
+};
 
 // Résumé court près du bouton d'achat.
 export const KeyFacts = ({ product }) => {
@@ -27,7 +30,7 @@ export const KeyFacts = ({ product }) => {
     <dl className="mt-6 grid gap-x-6 gap-y-2.5 rounded-2xl border border-[#E2DDD5] bg-white/70 p-5 text-sm sm:grid-cols-2" data-testid="key-facts">
       {facts.map(([k, v]) => (
         <div key={k} className="min-w-0">
-          <dt className="text-xs font-semibold uppercase tracking-wider text-[#87A987]">{k}</dt>
+          <dt className="text-xs font-semibold uppercase tracking-wider text-[#3B6B4C]">{k}</dt>
           <dd className="mt-0.5 text-[#2C332E]" data-testid={`key-fact-${k.toLowerCase()}`}>{v}</dd>
         </div>
       ))}
@@ -100,41 +103,57 @@ const Bullets = ({ items }) => (
   </ul>
 );
 
-export const BeforeYouBuy = ({ product }) => {
+export const BeforeYouBuy = ({ product, purchasable = product.purchasable !== false }) => {
   const pr = product.practical || {};
+  const contents = (product.contents || []).filter(Boolean);
+  const compatibility = (product.compatibility || []).filter(Boolean);
   const rows = [
-    ["Type de produit", "Fichier numérique à télécharger : aucun envoi physique."],
-    ["Format fourni", formatOf(product)],
+    ["Type de produit", purchasable ? "Fichier numérique à télécharger : aucun envoi physique." : "Produit numérique, sans envoi physique."],
+    ["Format fourni", purchasable ? formatOf(product) : ""],
     ["Niveau requis", pr.level],
-    ["Accès après achat", accessOf(product)],
+    ["Accès après achat", purchasable ? accessOf(product) : ""],
     ["Conditions d'utilisation", pr.license],
     ["Limitations à connaître", pr.limitations],
   ].filter(([, v]) => v);
+  const showContents = purchasable && contents.length > 0;
+  const showCompatibility = compatibility.length > 0;
+  const showPractical = rows.length > 0;
+  const cardCount = Number(showContents) + Number(showCompatibility) + Number(showPractical);
+  if (!cardCount) return null;
+
+  const columns = cardCount === 1 ? "lg:grid-cols-1" : cardCount === 2 ? "lg:grid-cols-2" : "lg:grid-cols-3";
+
   return (
-    <section className="container-app grid gap-6 py-14 sm:py-20 lg:grid-cols-3" data-testid="before-you-buy">
-      <Reveal>
-        <div className="card-soft h-full p-7">
-          <div className="flex items-center gap-3"><FileSpreadsheet className="h-6 w-6 text-[#3B6B4C]" /><h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Ce que vous recevez</h2></div>
-          <Bullets items={product.contents || []} />
-        </div>
-      </Reveal>
-      <Reveal delay={0.06}>
-        <div className="card-soft h-full p-7">
-          <h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Compatibilité</h2>
-          <Bullets items={product.compatibility || []} />
-        </div>
-      </Reveal>
-      <Reveal delay={0.12}>
-        <div className="card-soft h-full p-7" data-testid="practical-info">
-          <div className="flex items-center gap-3"><Info className="h-6 w-6 text-[#3B6B4C]" /><h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Bon à savoir</h2></div>
-          <dl className="mt-5 space-y-4 text-sm">
-            {rows.map(([k, v]) => (
-              <div key={k}><dt className="font-medium text-[#1E3A2B]">{k}</dt><dd className="mt-0.5 whitespace-pre-line text-[#626D66]">{v}</dd></div>
-            ))}
-          </dl>
-          <Link to="/produits-numeriques" className="mt-5 inline-block text-sm font-medium text-[#3B6B4C] underline-offset-4 hover:underline" data-testid="digital-terms-link">Conditions des produits numériques</Link>
-        </div>
-      </Reveal>
+    <section className={`container-app grid gap-6 py-14 sm:py-20 ${columns}`} data-testid="before-you-buy">
+      {showContents && (
+        <Reveal>
+          <div className="card-soft h-full p-7">
+            <div className="flex items-center gap-3"><FileSpreadsheet className="h-6 w-6 text-[#3B6B4C]" /><h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Ce que vous recevez</h2></div>
+            <Bullets items={contents} />
+          </div>
+        </Reveal>
+      )}
+      {showCompatibility && (
+        <Reveal delay={showContents ? 0.06 : 0}>
+          <div className="card-soft h-full p-7">
+            <h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Compatibilité</h2>
+            <Bullets items={compatibility} />
+          </div>
+        </Reveal>
+      )}
+      {showPractical && (
+        <Reveal delay={(Number(showContents) + Number(showCompatibility)) * 0.06}>
+          <div className="card-soft h-full p-7" data-testid="practical-info">
+            <div className="flex items-center gap-3"><Info className="h-6 w-6 text-[#3B6B4C]" /><h2 className="font-serif text-2xl font-semibold text-[#1E3A2B]">Bon à savoir</h2></div>
+            <dl className="mt-5 space-y-4 text-sm">
+              {rows.map(([k, v]) => (
+                <div key={k}><dt className="font-medium text-[#1E3A2B]">{k}</dt><dd className="mt-0.5 whitespace-pre-line text-[#626D66]">{v}</dd></div>
+              ))}
+            </dl>
+            <Link to="/produits-numeriques" className="mt-5 inline-block text-sm font-medium text-[#3B6B4C] underline-offset-4 hover:underline" data-testid="digital-terms-link">Conditions des produits numériques</Link>
+          </div>
+        </Reveal>
+      )}
     </section>
   );
 };

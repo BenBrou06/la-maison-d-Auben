@@ -71,7 +71,7 @@ const Card = ({ t, onReport }) => (
         <BadgeCheck className="h-3.5 w-3.5" /> Achat vérifié
       </span>
     )}
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD5] pt-3 text-xs text-[#87A987]">
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2DDD5] pt-3 text-xs text-[#3B6B4C]">
       <span data-testid={`testimonial-dates-${t.id}`}>Publié le {fmtDay(t.published_at)} · Expérience : {fmtMonth(t.experience_month)}</span>
       <button type="button" onClick={() => onReport(t)} className="inline-flex items-center gap-1 hover:text-[#3B6B4C] hover:underline" data-testid={`testimonial-report-${t.id}`}>
         <Flag className="h-3 w-3" /> Signaler

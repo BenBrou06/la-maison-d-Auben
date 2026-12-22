@@ -18,10 +18,10 @@ export const PriceTag = ({ product, size = "md", dark = false, testid = "price" 
       </span>
       {pr.active && (
         <>
-          <s className={`${s.base} ${dark ? "text-[#CBD9CE]/70" : "text-[#87A987]"}`} data-testid={`${testid}-base`}>
+          <s className={`${s.base} ${dark ? "text-[#CBD9CE]/70" : "text-[#3B6B4C]"}`} data-testid={`${testid}-base`}>
             {formatPrice(pr.base, product.currency)}
           </s>
-          <span className={`self-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${dark ? "bg-[#D4A359] text-[#1E3A2B]" : "bg-[#F6ECD9] text-[#A9772F]"}`} data-testid={`${testid}-badge`}>
+          <span className={`self-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${dark ? "bg-[#D4A359] text-[#1E3A2B]" : "bg-[#F6ECD9] text-[#7A5520]"}`} data-testid={`${testid}-badge`}>
             {pr.label}
           </span>
         </>

@@ -66,3 +66,16 @@ Avant de modifier un produit, un prix, un checkout ou un téléchargement :
 ## Documentation
 
 Lorsqu'une nouvelle zone structurante ou règle apparaît, mettre à jour la cartographie correspondante dans `docs/` plutôt que seulement un commentaire local. Ne pas dupliquer les secrets ni les données réelles de production dans les fichiers Markdown.
+
+## Règles d'utilisation des outils et MCP
+
+1. **Ne jamais inventer le nom d'un outil, d'une fonction ou d'un serveur MCP.**
+2. **Utiliser uniquement les outils réellement disponibles dans Copilot.**
+3. **Vérifier le schéma de chaque outil avant son utilisation.**
+4. **Fournir tous les paramètres obligatoires, sans exception.**
+5. **Pour GitHub MCP, utiliser systématiquement `owner: BenBrou06` et `repo: la-maison-d-Auben`.**
+6. **Ne jamais utiliser un outil web pour lire un fichier local.**
+7. **Utiliser les outils de fichiers appropriés pour explorer et lire le projet.**
+8. **Avant toute commande Git, vérifier le répertoire courant avec `Get-Location` et la racine du dépôt avec `git rev-parse --show-toplevel`.**
+9. **En cas d'échec d'un outil, analyser l'erreur avant de réessayer.**
+10. **Ne jamais prétendre qu'une opération a réussi si elle a échoué.**

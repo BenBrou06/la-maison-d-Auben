@@ -86,3 +86,7 @@ Lorsqu'une nouvelle zone structurante ou règle apparaît, mettre à jour la car
 - Les commandes PowerShell (`Get-Location`, `Get-ChildItem`, etc.) doivent être exécutées avec le véritable outil de terminal disponible dans Copilot.
 - Les commandes Git (`git status`, `git log`, `git rev-parse`, etc.) doivent également être exécutées dans ce terminal.
 - Les outils GitHub MCP servent aux opérations GitHub distantes : commits, branches, fichiers, pull requests, etc.
+
+## Gestion de la progression des analyses longues
+
+Tous les agents doivent utiliser le fichier `.copilot/ANALYSE_PROGRESS.md` pour sauvegarder leur état d'avancement lors des analyses longues. Ce fichier doit être vidé à la fin de chaque analyse terminée.

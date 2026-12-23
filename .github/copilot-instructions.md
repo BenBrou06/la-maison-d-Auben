@@ -79,3 +79,10 @@ Lorsqu'une nouvelle zone structurante ou règle apparaît, mettre à jour la car
 8. **Avant toute commande Git, vérifier le répertoire courant avec `Get-Location` et la racine du dépôt avec `git rev-parse --show-toplevel`.**
 9. **En cas d'échec d'un outil, analyser l'erreur avant de réessayer.**
 10. **Ne jamais prétendre qu'une opération a réussi si elle a échoué.**
+
+## Utilisation de Git et du terminal
+
+- `git` est un programme de gestion de versions, pas un outil MCP ni un outil d'exécution de commandes.
+- Les commandes PowerShell (`Get-Location`, `Get-ChildItem`, etc.) doivent être exécutées avec le véritable outil de terminal disponible dans Copilot.
+- Les commandes Git (`git status`, `git log`, `git rev-parse`, etc.) doivent également être exécutées dans ce terminal.
+- Les outils GitHub MCP servent aux opérations GitHub distantes : commits, branches, fichiers, pull requests, etc.
